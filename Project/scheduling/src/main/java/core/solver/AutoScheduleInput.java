@@ -53,8 +53,31 @@ public record AutoScheduleInput(
 			List<EquipmentNeed> portableEquipment,
 			int enrolledStudents,
 			List<String> candidateInstructorIds,
-			String patternStyle
+			String patternStyle,
+			Set<String> preferredInstructorIds,
+			Set<String> preferredEquipment
 	) {
+		public SectionRequest(
+				String subjectId,
+				String courseCode,
+				String subjectTitle,
+				String department,
+				String sectionNumber,
+				int creditHours,
+				RoomType requiredRoomType,
+				Set<String> requiredFixedEquipment,
+				List<EquipmentNeed> portableEquipment,
+				int enrolledStudents,
+				List<String> candidateInstructorIds,
+				String patternStyle
+		) {
+			this(subjectId, courseCode, subjectTitle, department, sectionNumber, creditHours,
+					requiredRoomType, requiredFixedEquipment, portableEquipment, enrolledStudents,
+					candidateInstructorIds, patternStyle,
+					candidateInstructorIds == null ? Set.of() : Set.copyOf(candidateInstructorIds),
+					Set.of());
+		}
+
 		public SectionRequest {
 			Objects.requireNonNull(subjectId, "subjectId must not be null");
 			courseCode = courseCode == null ? "" : courseCode;
@@ -63,6 +86,8 @@ public record AutoScheduleInput(
 			requiredFixedEquipment = requiredFixedEquipment == null ? Set.of() : Set.copyOf(requiredFixedEquipment);
 			portableEquipment = portableEquipment == null ? List.of() : List.copyOf(portableEquipment);
 			candidateInstructorIds = candidateInstructorIds == null ? List.of() : List.copyOf(candidateInstructorIds);
+			preferredInstructorIds = preferredInstructorIds == null ? Set.of() : Set.copyOf(preferredInstructorIds);
+			preferredEquipment = preferredEquipment == null ? Set.of() : Set.copyOf(preferredEquipment);
 		}
 	}
 
@@ -115,7 +140,7 @@ public record AutoScheduleInput(
 			long timeoutMillis
 	) {
 		public static SolverOptions defaults() {
-			return new SolverOptions(true, true, true, true, true, 2000L);
+			return new SolverOptions(true, true, true, true, true, 5000L);
 		}
 	}
 }

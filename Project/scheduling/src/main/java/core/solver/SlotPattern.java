@@ -1,6 +1,7 @@
 package core.solver;
 
 import java.time.DayOfWeek;
+import java.time.Duration;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -23,7 +24,8 @@ public record SlotPattern(
 		String label,
 		List<MeetingSlot> meetings,
 		int totalWeeklyMinutes,
-		boolean edgeHours
+		boolean edgeHours,
+		boolean secondaryPattern
 ) {
 
 	public record DayBand(DayOfWeek day, int band) {
@@ -48,6 +50,10 @@ public record SlotPattern(
 	};
 	private static final LocalTime PRIME_START = LocalTime.of(9, 0);
 	private static final LocalTime PRIME_END = LocalTime.of(17, 0);
+
+	public SlotPattern(String id, String label, List<MeetingSlot> meetings, int totalWeeklyMinutes, boolean edgeHours) {
+		this(id, label, meetings, totalWeeklyMinutes, edgeHours, false);
+	}
 
 	public SlotPattern {
 		Objects.requireNonNull(id, "id must not be null");
@@ -76,6 +82,19 @@ public record SlotPattern(
 		}
 		for (MeetingSlot m : this.meetings) {
 			if (MeetingTime.fromSlot(m).overlaps(other)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Half-open containment: returns true if a weekly meeting covers [time]. */
+	public boolean covers(DayOfWeek day, LocalTime time) {
+		if (day == null || time == null) {
+			return false;
+		}
+		for (MeetingSlot slot : meetings) {
+			if (slot.day() == day && !time.isBefore(slot.start()) && time.isBefore(slot.end())) {
 				return true;
 			}
 		}
@@ -119,7 +138,8 @@ public record SlotPattern(
 
 	/**
 	 * Generates candidate weekly slot patterns matching {@code creditHours} and {@code patternStyle}.
-	 * Prime daytime patterns (09:00–17:00) are placed first for deterministic tie-breaking.
+	 * Primary prime-daytime patterns (09:00–17:00) come first, followed by secondary 2-day packs
+	 * ({@code WF}, {@code MF}) in AUTO mode and edge-hour patterns.
 	 */
 	public static List<SlotPattern> standardPatterns(int creditHours, String patternStyle) {
 		String style = patternStyle == null || patternStyle.isBlank()
@@ -143,74 +163,96 @@ public record SlotPattern(
 					String tag = shortDay(day);
 					all.add(pattern("SINGLE_" + tag + "_" + hhmmCompact(start),
 							tag + " " + hhmm(start) + "-" + hhmm(end),
-							List.of(day), start, end));
+							List.of(day), start, end, false));
 				}
 			}
 		} else if (creditHours == 3) {
 			if ("AUTO".equals(style) || "TTH".equals(style)) {
-				addMultiDayPatterns(all, "TTH", "TTh",
+				addMultiDayPatterns(all, "TTH", "TTh", false,
 						List.of(DayOfWeek.TUESDAY, DayOfWeek.THURSDAY), 75,
 						LocalTime.of(9, 30), LocalTime.of(11, 0), LocalTime.of(13, 0),
 						LocalTime.of(14, 30), LocalTime.of(8, 0), LocalTime.of(16, 0), LocalTime.of(17, 30));
 			}
 			if ("AUTO".equals(style) || "MWF".equals(style)) {
-				addMultiDayPatterns(all, "MWF", "MWF",
+				addMultiDayPatterns(all, "MWF", "MWF", false,
 						List.of(DayOfWeek.MONDAY, DayOfWeek.WEDNESDAY, DayOfWeek.FRIDAY), 50,
 						LocalTime.of(9, 0), LocalTime.of(10, 0), LocalTime.of(11, 0),
 						LocalTime.of(13, 0), LocalTime.of(14, 0), LocalTime.of(15, 0),
 						LocalTime.of(16, 0), LocalTime.of(8, 0), LocalTime.of(17, 30));
 			}
 			if ("AUTO".equals(style) || "MW".equals(style)) {
-				addMultiDayPatterns(all, "MW", "MW",
+				addMultiDayPatterns(all, "MW", "MW", false,
 						List.of(DayOfWeek.MONDAY, DayOfWeek.WEDNESDAY), 75,
 						LocalTime.of(9, 30), LocalTime.of(11, 0), LocalTime.of(13, 0),
 						LocalTime.of(14, 30), LocalTime.of(8, 0), LocalTime.of(16, 0), LocalTime.of(17, 30));
 			}
+			if ("AUTO".equals(style)) {
+				addMultiDayPatterns(all, "WF", "WF", true,
+						List.of(DayOfWeek.WEDNESDAY, DayOfWeek.FRIDAY), 75,
+						LocalTime.of(9, 30), LocalTime.of(11, 0), LocalTime.of(13, 0),
+						LocalTime.of(14, 30), LocalTime.of(16, 0));
+				addMultiDayPatterns(all, "MF", "MF", true,
+						List.of(DayOfWeek.MONDAY, DayOfWeek.FRIDAY), 75,
+						LocalTime.of(9, 30), LocalTime.of(11, 0), LocalTime.of(13, 0),
+						LocalTime.of(14, 30), LocalTime.of(16, 0));
+			}
 		} else {
 			if ("AUTO".equals(style) || "MW".equals(style)) {
-				addMultiDayPatterns(all, "MW", "MW",
+				addMultiDayPatterns(all, "MW", "MW", false,
 						List.of(DayOfWeek.MONDAY, DayOfWeek.WEDNESDAY), 100,
 						LocalTime.of(10, 0), LocalTime.of(12, 0), LocalTime.of(14, 0),
 						LocalTime.of(8, 0), LocalTime.of(16, 0), LocalTime.of(17, 30));
 			}
 			if ("AUTO".equals(style) || "TTH".equals(style)) {
-				addMultiDayPatterns(all, "TTH", "TTh",
+				addMultiDayPatterns(all, "TTH", "TTh", false,
 						List.of(DayOfWeek.TUESDAY, DayOfWeek.THURSDAY), 100,
 						LocalTime.of(10, 0), LocalTime.of(12, 0), LocalTime.of(14, 0),
 						LocalTime.of(8, 0), LocalTime.of(16, 0), LocalTime.of(17, 30));
 			}
 			if ("AUTO".equals(style) || "MWF".equals(style)) {
-				addMultiDayPatterns(all, "MWF", "MWF",
+				addMultiDayPatterns(all, "MWF", "MWF", false,
 						List.of(DayOfWeek.MONDAY, DayOfWeek.WEDNESDAY, DayOfWeek.FRIDAY), 75,
 						LocalTime.of(9, 0), LocalTime.of(10, 30), LocalTime.of(13, 0),
 						LocalTime.of(14, 30), LocalTime.of(16, 0));
 			}
+			if ("AUTO".equals(style)) {
+				addMultiDayPatterns(all, "WF", "WF", true,
+						List.of(DayOfWeek.WEDNESDAY, DayOfWeek.FRIDAY), 100,
+						LocalTime.of(9, 30), LocalTime.of(11, 30), LocalTime.of(13, 30),
+						LocalTime.of(15, 30));
+				addMultiDayPatterns(all, "MF", "MF", true,
+						List.of(DayOfWeek.MONDAY, DayOfWeek.FRIDAY), 100,
+						LocalTime.of(9, 30), LocalTime.of(11, 30), LocalTime.of(13, 30),
+						LocalTime.of(15, 30));
+			}
 		}
 
-		// Sort prime daytime hours first, then by id for full determinism
-		List<SlotPattern> primeFirst = new ArrayList<>(all.size());
-		all.stream().filter(p -> !p.edgeHours()).forEach(primeFirst::add);
-		all.stream().filter(SlotPattern::edgeHours).forEach(primeFirst::add);
-		return List.copyOf(primeFirst);
+		// Primary prime-daytime patterns first, then secondary prime, then edge hours
+		List<SlotPattern> ordered = new ArrayList<>(all.size());
+		all.stream().filter(p -> !p.edgeHours() && !p.secondaryPattern()).forEach(ordered::add);
+		all.stream().filter(p -> !p.edgeHours() && p.secondaryPattern()).forEach(ordered::add);
+		all.stream().filter(SlotPattern::edgeHours).forEach(ordered::add);
+		return List.copyOf(ordered);
 	}
 
 	private static void addMultiDayPatterns(List<SlotPattern> target, String prefix, String labelPrefix,
-			List<DayOfWeek> days, int durationMinutes, LocalTime... starts) {
+			boolean secondary, List<DayOfWeek> days, int durationMinutes, LocalTime... starts) {
 		for (LocalTime start : starts) {
 			LocalTime end = start.plusMinutes(durationMinutes);
 			target.add(pattern(prefix + "_" + hhmmCompact(start),
 					labelPrefix + " " + hhmm(start) + "-" + hhmm(end),
-					days, start, end));
+					days, start, end, secondary));
 		}
 	}
 
-	private static SlotPattern pattern(String id, String label, List<DayOfWeek> days, LocalTime start, LocalTime end) {
+	private static SlotPattern pattern(String id, String label, List<DayOfWeek> days,
+			LocalTime start, LocalTime end, boolean secondary) {
 		List<MeetingSlot> slots = days.stream()
 				.map(d -> new MeetingSlot(MeetingPattern.WEEKLY, d, null, start, end))
 				.toList();
-		int weeklyMinutes = (int) java.time.Duration.between(start, end).toMinutes() * days.size();
+		int weeklyMinutes = (int) Duration.between(start, end).toMinutes() * days.size();
 		boolean edge = start.isBefore(PRIME_START) || end.isAfter(PRIME_END);
-		return new SlotPattern(id, label, slots, weeklyMinutes, edge);
+		return new SlotPattern(id, label, slots, weeklyMinutes, edge, secondary);
 	}
 
 	private static String shortDay(DayOfWeek day) {

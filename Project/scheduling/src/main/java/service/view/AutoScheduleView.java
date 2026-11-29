@@ -13,7 +13,9 @@ public record AutoScheduleView(
 		String status,
 		List<AutoScheduleResult.ProposedPlacement> placements,
 		AutoScheduleResult.QualitySummary summary,
-		List<String> diagnostics
+		List<String> diagnostics,
+		List<AutoScheduleResult.UnplacedSection> unplaced,
+		List<AutoScheduleResult.DistortionItem> distortions
 ) {
 	public static AutoScheduleView fromResult(String termId, AutoScheduleResult result) {
 		return new AutoScheduleView(
@@ -22,7 +24,9 @@ public record AutoScheduleView(
 				result.status(),
 				result.placements(),
 				result.summary(),
-				result.diagnostics()
+				result.diagnostics(),
+				result.unplaced(),
+				result.distortions()
 		);
 	}
 }

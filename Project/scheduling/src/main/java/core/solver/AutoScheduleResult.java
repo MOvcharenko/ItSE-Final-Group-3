@@ -7,19 +7,33 @@ import domain.MeetingSlot;
 
 /**
  * Output from {@link TimetableSatSolver} (framework-free).
- * Status is one of OPTIMAL, FEASIBLE, UNSAT, NO_MORE_OPTIONS.
+ * Status is one of OPTIMAL, FEASIBLE, PARTIAL, UNSAT, NO_MORE_OPTIONS.
  */
 public record AutoScheduleResult(
 		boolean solvable,
 		String status,
 		List<ProposedPlacement> placements,
 		QualitySummary summary,
-		List<String> diagnostics
+		List<String> diagnostics,
+		List<UnplacedSection> unplaced,
+		List<DistortionItem> distortions
 ) {
+
+	public AutoScheduleResult(
+			boolean solvable,
+			String status,
+			List<ProposedPlacement> placements,
+			QualitySummary summary,
+			List<String> diagnostics
+	) {
+		this(solvable, status, placements, summary, diagnostics, List.of(), List.of());
+	}
 
 	public AutoScheduleResult {
 		placements = placements == null ? List.of() : List.copyOf(placements);
 		diagnostics = diagnostics == null ? List.of() : List.copyOf(diagnostics);
+		unplaced = unplaced == null ? List.of() : List.copyOf(unplaced);
+		distortions = distortions == null ? List.of() : List.copyOf(distortions);
 	}
 
 	public record ProposedPlacement(
@@ -42,6 +56,27 @@ public record AutoScheduleResult(
 		public ProposedPlacement {
 			meetings = meetings == null ? List.of() : List.copyOf(meetings);
 			equipment = equipment == null ? List.of() : List.copyOf(equipment);
+		}
+	}
+
+	public record UnplacedSection(
+			String subjectId,
+			String courseCode,
+			String subjectTitle,
+			String sectionNumber,
+			String reason
+	) {
+	}
+
+	public record DistortionItem(
+			String subjectId,
+			String courseCode,
+			String sectionNumber,
+			int distortionScore,
+			List<String> reasons
+	) {
+		public DistortionItem {
+			reasons = reasons == null ? List.of() : List.copyOf(reasons);
 		}
 	}
 

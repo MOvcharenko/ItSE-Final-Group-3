@@ -2,13 +2,16 @@ package api;
 
 import static org.hamcrest.Matchers.hasSize;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.sql.Connection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -35,6 +38,8 @@ import com.jayway.jsonpath.JsonPath;
 import app.SchedulingApplication;
 import domain.RoomType;
 import net.minidev.json.JSONValue;
+import persistence.AppUserEntity;
+import persistence.AppUserRepository;
 import persistence.SubjectEntity;
 import persistence.SubjectRepository;
 import support.Td1;
@@ -62,6 +67,9 @@ class AutoScheduleApiIT {
 
 	@Autowired
 	SubjectRepository subjects;
+
+	@Autowired
+	AppUserRepository users;
 
 	@BeforeEach
 	void loadFixture() throws Exception {
@@ -159,6 +167,70 @@ class AutoScheduleApiIT {
 				+ "\",\"instructorIds\":[\"U04\"],\"meetings\":[{\"pattern\":\"WEEKLY\",\"day\":\"TUESDAY\",\"start\":\"09:00\",\"end\":\"09:50\"}]}]}";
 		send(post("/api/terms/" + TERM_ID + "/auto-schedule/apply"), SCHEDULER_ID, validApply)
 				.andExpect(status().isConflict());
+	}
+
+	@Test
+	@DisplayName("Handles 27 subjects with shared fixed Projector equipment and returns unplaced/distortion metadata")
+	void handles27SubjectsWithSharedRoomsAndReportsDistortions() throws Exception {
+		for (int i = 1; i <= 20; i++) {
+			String dept = (i % 2 == 0) ? "CS" : "MATH";
+			RoomType rType = (i % 4 == 0) ? RoomType.LAB : RoomType.LECTURE_HALL;
+			Set<String> eq = (i % 3 == 0) ? Set.of("Projector") : Set.of();
+			subjects.save(SubjectEntity.create(dept + " " + (500 + i), "Topic " + i, 3, rType, dept, eq));
+		}
+
+		String previewJson = send(post("/api/terms/" + TERM_ID + "/auto-schedule/preview"),
+				SCHEDULER_ID, "{\"keepExistingFixed\":false}")
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.solvable").value(true))
+				.andExpect(jsonPath("$.unplaced").isArray())
+				.andExpect(jsonPath("$.distortions").isArray())
+				.andReturn().getResponse().getContentAsString();
+
+		List<Map<String, Object>> placements = JsonPath.read(previewJson, "$.placements");
+		String applyBody = JSONValue.toJSONString(Map.of(
+				"replaceExisting", true,
+				"placements", placements.stream().map(p -> Map.of(
+						"subjectId", p.get("subjectId"),
+						"sectionNumber", p.get("sectionNumber"),
+						"roomId", p.get("roomId"),
+						"instructorIds", List.of(p.get("instructorId")),
+						"meetings", p.get("meetings"),
+						"equipment", p.get("equipment")
+				)).toList()));
+
+		send(post("/api/terms/" + TERM_ID + "/auto-schedule/apply"), SCHEDULER_ID, applyBody)
+				.andExpect(status().isOk());
+
+		send(get("/api/terms/" + TERM_ID + "/conflicts?status=OPEN"), SCHEDULER_ID, null)
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$", hasSize(0)));
+	}
+
+	@Test
+	@DisplayName("Includes department-less lecturers in pool and balances department-less courses")
+	void includesDepartmentlessLecturersAndBalancesAssignments() throws Exception {
+		users.save(new AppUserEntity("L-GEN-1", "Dr. Koval", "koval@univ.edu", null));
+		users.save(new AppUserEntity("L-GEN-2", "Dr. Savchenko", "savchenko@univ.edu", null));
+		users.save(new AppUserEntity("L-GEN-3", "Dr. Melnyk", "melnyk@univ.edu", null));
+		for (int i = 1; i <= 6; i++) {
+			subjects.save(SubjectEntity.create("GEN " + (100 + i), "General Course " + i, 3, RoomType.LECTURE_HALL, null, Set.of()));
+		}
+
+		String previewJson = send(post("/api/terms/" + TERM_ID + "/auto-schedule/preview"),
+				SCHEDULER_ID, "{\"keepExistingFixed\":true}")
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.solvable").value(true))
+				.andExpect(jsonPath("$.placements", hasSize(6)))
+				.andReturn().getResponse().getContentAsString();
+
+		List<String> assignedIds = JsonPath.read(previewJson, "$.placements[*].instructorId");
+		Set<String> distinct = new HashSet<>(assignedIds);
+		assertTrue(distinct.size() >= 3, "Expected balanced spread across multiple lecturers, got: " + assignedIds);
+		assertTrue(distinct.stream().anyMatch(id -> id.startsWith("L-GEN-")),
+				"Expected newly added department-less lecturers to be assigned, got: " + assignedIds);
+		assertFalse(distinct.contains(SCHEDULER_ID),
+				"Scheduler account without teaching department should not be auto-assigned as instructor");
 	}
 
 	@Test

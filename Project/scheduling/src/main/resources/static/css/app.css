@@ -577,3 +577,32 @@ input[type="checkbox"] { accent-color: var(--accent); }
   text-align: left;
   color: var(--warn-ink);
 }
+.auto-culprit-box {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left-width: 4px;
+  border-radius: var(--radius);
+  background: var(--bg);
+  font-size: 13px;
+}
+.auto-culprit-box p.muted {
+  margin: 2px 0 6px;
+  font-size: 12px;
+}
+.auto-culprit-unplaced {
+  border-left-color: var(--warn, #b91c1c);
+  background: color-mix(in srgb, var(--warn-soft) 35%, var(--bg));
+}
+.auto-culprit-distortion {
+  border-left-color: var(--accent);
+}
+.auto-culprit-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.auto-distortion-tag {
+  margin: 0 6px;
+}
