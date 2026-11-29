@@ -162,6 +162,44 @@ class AutoScheduleApiIT {
 	}
 
 	@Test
+	@DisplayName("Handles 27 subjects with shared fixed Projector equipment and returns unplaced/distortion metadata")
+	void handles27SubjectsWithSharedRoomsAndReportsDistortions() throws Exception {
+		for (int i = 1; i <= 20; i++) {
+			String dept = (i % 2 == 0) ? "CS" : "MATH";
+			RoomType rType = (i % 4 == 0) ? RoomType.LAB : RoomType.LECTURE_HALL;
+			Set<String> eq = (i % 3 == 0) ? Set.of("Projector") : Set.of();
+			subjects.save(SubjectEntity.create(dept + " " + (500 + i), "Topic " + i, 3, rType, dept, eq));
+		}
+
+		String previewJson = send(post("/api/terms/" + TERM_ID + "/auto-schedule/preview"),
+				SCHEDULER_ID, "{\"keepExistingFixed\":false}")
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.solvable").value(true))
+				.andExpect(jsonPath("$.unplaced").isArray())
+				.andExpect(jsonPath("$.distortions").isArray())
+				.andReturn().getResponse().getContentAsString();
+
+		List<Map<String, Object>> placements = JsonPath.read(previewJson, "$.placements");
+		String applyBody = JSONValue.toJSONString(Map.of(
+				"replaceExisting", true,
+				"placements", placements.stream().map(p -> Map.of(
+						"subjectId", p.get("subjectId"),
+						"sectionNumber", p.get("sectionNumber"),
+						"roomId", p.get("roomId"),
+						"instructorIds", List.of(p.get("instructorId")),
+						"meetings", p.get("meetings"),
+						"equipment", p.get("equipment")
+				)).toList()));
+
+		send(post("/api/terms/" + TERM_ID + "/auto-schedule/apply"), SCHEDULER_ID, applyBody)
+				.andExpect(status().isOk());
+
+		send(get("/api/terms/" + TERM_ID + "/conflicts?status=OPEN"), SCHEDULER_ID, null)
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$", hasSize(0)));
+	}
+
+	@Test
 	@DisplayName("Forbids Instructor and Student from auto-schedule endpoints (403)")
 	void forbidsInstructorAndStudent() throws Exception {
 		send(post("/api/terms/" + TERM_ID + "/auto-schedule/preview"), INSTRUCTOR_ID, "{}")

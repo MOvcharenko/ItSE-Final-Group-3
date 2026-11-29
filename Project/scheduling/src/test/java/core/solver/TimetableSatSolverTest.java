@@ -282,6 +282,108 @@ class TimetableSatSolverTest {
 		assertTrue(res.diagnostics().get(0).contains("BIO 400"));
 	}
 
+	@Test
+	@DisplayName("Linear SAT encoding scales to 27 subjects fast with zero conflicts")
+	void scalesTo27SubjectsFastWithZeroConflicts() {
+		List<RoomOption> rooms = new ArrayList<>();
+		for (int i = 1; i <= 5; i++) {
+			rooms.add(new RoomOption("R" + i, "Room " + i, "Main", 60, RoomType.LECTURE_HALL, Set.of("Projector")));
+		}
+		for (int i = 6; i <= 8; i++) {
+			rooms.add(new RoomOption("R" + i, "Lab " + i, "Tech", 40, RoomType.LAB, Set.of("Projector")));
+		}
+		List<InstructorOption> instructors = new ArrayList<>();
+		for (int i = 1; i <= 8; i++) {
+			instructors.add(new InstructorOption("I" + i, "Prof " + i, "CS"));
+		}
+		List<String> allInst = instructors.stream().map(InstructorOption::instructorId).toList();
+		List<SectionRequest> requests = new ArrayList<>();
+		for (int i = 1; i <= 27; i++) {
+			requests.add(new SectionRequest("S" + i, "CS " + (100 + i), "Course " + i, "CS", "01", 3,
+					i % 3 == 0 ? RoomType.LAB : RoomType.LECTURE_HALL, Set.of(), List.of(), 30, allInst, "AUTO"));
+		}
+
+		AutoScheduleResult res = solver.solve(new AutoScheduleInput(
+				requests, rooms, instructors, List.of(), List.of(), List.of(), Map.of(), null, List.of(), SolverOptions.defaults()));
+
+		assertTrue(res.solvable());
+		assertEquals(27, res.placements().size());
+		assertTrue(res.unplaced().isEmpty());
+		assertTrue(res.summary().satClauses() < 35_000, "Clauses should be linear, got: " + res.summary().satClauses());
+
+		List<ScheduledMeeting> placed = res.placements().stream()
+				.map(p -> new ScheduledMeeting(
+						p.subjectId() + "-SEC", p.courseCode(), p.sectionNumber(), p.roomId(), p.roomName(), p.roomCapacity(),
+						p.meetings().stream().map(MeetingTime::fromSlot).toList(),
+						Set.of(p.instructorId()), Map.of(p.instructorId(), p.instructorName()), Map.of(), 30))
+				.toList();
+		List<DetectedConflict> conflicts = new ConflictRules().evaluate(placed, List.of(), List.of(), Map.of(), null);
+		assertTrue(conflicts.isEmpty(), "Expected 0 conflicts across 27 sections, found: " + conflicts);
+	}
+
+	@Test
+	@DisplayName("Over-subscribed dataset triggers PARTIAL best-effort fill and lists unplaced culprits")
+	void partialBestEffortPlacesMaximumAndIdentifiesUnplacedCulprits() {
+		// Instructor I1 is UNAVAILABLE Tue..Fri, leaving only Monday SINGLE slots (<= 4 non-overlapping slots).
+		// Requesting 6 SINGLE courses on I1 makes full placement mathematically impossible -> must place ~4 PARTIAL and report 2+ unplaced.
+		List<RoomOption> rooms = List.of(
+				new RoomOption("R1", "Founders 110", "Founders", 60, RoomType.LECTURE_HALL, Set.of()),
+				new RoomOption("R2", "Hale 204", "Hale", 80, RoomType.LECTURE_HALL, Set.of())
+		);
+		List<InstructorOption> instructors = List.of(new InstructorOption("I1", "Dr. Novak", "CS"));
+		List<InstructorAvailabilityBlock> unavail = List.of(
+				new InstructorAvailabilityBlock("I1", "Dr. Novak", DayOfWeek.TUESDAY, LocalTime.of(8, 0), LocalTime.of(20, 0), AvailabilityStatus.UNAVAILABLE),
+				new InstructorAvailabilityBlock("I1", "Dr. Novak", DayOfWeek.WEDNESDAY, LocalTime.of(8, 0), LocalTime.of(20, 0), AvailabilityStatus.UNAVAILABLE),
+				new InstructorAvailabilityBlock("I1", "Dr. Novak", DayOfWeek.THURSDAY, LocalTime.of(8, 0), LocalTime.of(20, 0), AvailabilityStatus.UNAVAILABLE),
+				new InstructorAvailabilityBlock("I1", "Dr. Novak", DayOfWeek.FRIDAY, LocalTime.of(8, 0), LocalTime.of(20, 0), AvailabilityStatus.UNAVAILABLE)
+		);
+		List<SectionRequest> requests = new ArrayList<>();
+		for (int i = 1; i <= 8; i++) {
+			requests.add(new SectionRequest("S" + i, "CS 10" + i, "Topic " + i, "CS", "01", 1,
+					RoomType.LECTURE_HALL, Set.of(), List.of(), 20, List.of("I1"), "SINGLE"));
+		}
+
+		AutoScheduleResult res = solver.solve(new AutoScheduleInput(
+				requests, rooms, instructors, List.of(), List.of(), unavail, Map.of(), null, List.of(), SolverOptions.defaults()));
+
+		assertTrue(res.solvable());
+		assertEquals("PARTIAL", res.status());
+		assertFalse(res.placements().isEmpty());
+		assertTrue(res.placements().size() < 8);
+		assertEquals(8, res.placements().size() + res.unplaced().size());
+		assertFalse(res.unplaced().isEmpty());
+		assertTrue(res.unplaced().get(0).reason().contains("Novak"));
+	}
+
+	@Test
+	@DisplayName("Distortion diagnostics highlight lectures forced into a split day (09:00 + 17:30)")
+	void reportsHighDistortionLecturesWhenForcedIntoSplitDay() {
+		List<RoomOption> rooms = List.of(new RoomOption("R1", "Founders 110", "Founders", 60, RoomType.LECTURE_HALL, Set.of()));
+		List<InstructorOption> instructors = List.of(new InstructorOption("I1", "Dr. Bianchi", "MATH"));
+		ScheduledMeeting fixedMorning = new ScheduledMeeting("F1", "MATH 100", "01", "R1", "Founders 110", 60,
+				List.of(MeetingTime.weekly(DayOfWeek.MONDAY, "09:00", "10:30")), Set.of("I1"), Map.of("I1", "Dr. Bianchi"), Map.of(), 20);
+		// Force Monday 17:30 evening as ONLY open slot -> creates >6h split day
+		List<InstructorAvailabilityBlock> unavail = List.of(
+				new InstructorAvailabilityBlock("I1", "Dr. Bianchi", DayOfWeek.MONDAY, LocalTime.of(8, 0), LocalTime.of(17, 30), AvailabilityStatus.UNAVAILABLE),
+				new InstructorAvailabilityBlock("I1", "Dr. Bianchi", DayOfWeek.TUESDAY, LocalTime.of(8, 0), LocalTime.of(20, 0), AvailabilityStatus.UNAVAILABLE),
+				new InstructorAvailabilityBlock("I1", "Dr. Bianchi", DayOfWeek.WEDNESDAY, LocalTime.of(8, 0), LocalTime.of(20, 0), AvailabilityStatus.UNAVAILABLE),
+				new InstructorAvailabilityBlock("I1", "Dr. Bianchi", DayOfWeek.THURSDAY, LocalTime.of(8, 0), LocalTime.of(20, 0), AvailabilityStatus.UNAVAILABLE),
+				new InstructorAvailabilityBlock("I1", "Dr. Bianchi", DayOfWeek.FRIDAY, LocalTime.of(8, 0), LocalTime.of(20, 0), AvailabilityStatus.UNAVAILABLE)
+		);
+		List<SectionRequest> requests = List.of(
+				new SectionRequest("S1", "MATH 350", "Topology", "MATH", "01", 1, RoomType.LECTURE_HALL, Set.of(), List.of(), 20, List.of("I1"), "SINGLE")
+		);
+
+		AutoScheduleResult res = solver.solve(new AutoScheduleInput(
+				requests, rooms, instructors, List.of(fixedMorning), List.of(), unavail, Map.of(), null, List.of(), SolverOptions.defaults()));
+
+		assertTrue(res.solvable());
+		assertEquals(1, res.summary().splitDayCount());
+		assertFalse(res.distortions().isEmpty());
+		assertEquals("MATH 350", res.distortions().get(0).courseCode());
+		assertTrue(res.distortions().get(0).reasons().stream().anyMatch(r -> r.contains("split day")));
+	}
+
 	private static PreviousSolution toPrev(AutoScheduleResult r) {
 		return new PreviousSolution(r.placements().stream()
 				.map(p -> new PlacementKey(p.subjectId(), p.sectionNumber(), p.roomId(), p.instructorId(), p.patternId()))

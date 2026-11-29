@@ -3,9 +3,11 @@ package service;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -34,7 +36,6 @@ import core.solver.TimetableSatSolver;
 import domain.BookingStatus;
 import domain.EquipmentNeed;
 import domain.ResourceStatus;
-import domain.ResourceType;
 import integration.SisClient;
 import integration.SisUnavailableException;
 import persistence.AppUserEntity;
@@ -45,7 +46,6 @@ import persistence.EquipmentEntity;
 import persistence.EquipmentRepository;
 import persistence.InstructorAvailabilityEntity;
 import persistence.InstructorAvailabilityRepository;
-import persistence.RoomEntity;
 import persistence.RoomRepository;
 import persistence.SectionEntity;
 import persistence.SectionRepository;
@@ -64,6 +64,8 @@ import service.view.SectionView;
  */
 @Service
 public class DefaultAutoScheduleService implements AutoScheduleService {
+
+	private static final long SOLVER_TIMEOUT_MS = 5000L;
 
 	private final TermRepository terms;
 	private final SectionRepository sections;
@@ -135,15 +137,19 @@ public class DefaultAutoScheduleService implements AutoScheduleService {
 
 		Map<String, EquipmentEntity> equipByIdOrType = new HashMap<>();
 		Map<String, EquipmentInfo> equipCatalog = new LinkedHashMap<>();
-		for (EquipmentEntity eq : equipment.findAllByOrderByNameAsc()) {
+		for (EquipmentEntity eq : equipment.findByStatusOrderByNameAsc(ResourceStatus.AVAILABLE)) {
+			if (eq.getUnitCount() <= 0) {
+				continue;
+			}
 			equipCatalog.put(eq.getId(), new EquipmentInfo(eq.getId(), eq.getName(), eq.getItemType(), eq.getUnitCount()));
 			equipByIdOrType.put(eq.getId(), eq);
-			equipByIdOrType.putIfAbsent(eq.getName().toLowerCase(), eq);
-			equipByIdOrType.putIfAbsent(eq.getItemType().toLowerCase(), eq);
+			equipByIdOrType.putIfAbsent(eq.getName().toLowerCase(Locale.ROOT), eq);
+			equipByIdOrType.putIfAbsent(eq.getItemType().toLowerCase(Locale.ROOT), eq);
 		}
 
 		List<SectionRequest> sectionRequests = resolveSectionRequests(
-				req, keepExisting, user, existingSections, allSubjects, subjectById, allUsers, userById, equipByIdOrType);
+				req, keepExisting, user, existingSections, allSubjects, subjectById,
+				allUsers, userById, roomOptions, equipByIdOrType);
 
 		List<ScheduledMeeting> fixedSnapshots = keepExisting
 				? toFixedSnapshots(existingSections, userById, equipCatalog)
@@ -198,7 +204,7 @@ public class DefaultAutoScheduleService implements AutoScheduleService {
 				req.preferPrimeHours() == null || req.preferPrimeHours(),
 				req.respectPreferences() == null || req.respectPreferences(),
 				req.optimizeRoomFit() == null || req.optimizeRoomFit(),
-				2000L);
+				SOLVER_TIMEOUT_MS);
 
 		AutoScheduleInput input = new AutoScheduleInput(
 				sectionRequests, roomOptions, instructorOptions, fixedSnapshots,
@@ -254,6 +260,7 @@ public class DefaultAutoScheduleService implements AutoScheduleService {
 			Map<String, SubjectEntity> subjectById,
 			List<AppUserEntity> allUsers,
 			Map<String, AppUserEntity> userById,
+			List<RoomOption> roomOptions,
 			Map<String, EquipmentEntity> equipByIdOrType
 	) {
 		List<SectionRequest> requests = new ArrayList<>();
@@ -269,7 +276,7 @@ public class DefaultAutoScheduleService implements AutoScheduleService {
 					continue;
 				}
 				String nextNum = keepExisting ? nextSectionNumber(existingSections, subj.getId()) : "01";
-				requests.add(toSectionRequest(subj, nextNum, null, "AUTO", allUsers, equipByIdOrType));
+				requests.add(toSectionRequest(subj, nextNum, null, "AUTO", allUsers, roomOptions, equipByIdOrType));
 			}
 			return requests;
 		}
@@ -299,7 +306,8 @@ public class DefaultAutoScheduleService implements AutoScheduleService {
 			String sectionNum = item.sectionNumber() != null && !item.sectionNumber().isBlank()
 					? item.sectionNumber()
 					: (keepExisting ? nextSectionNumber(existingSections, subj.getId()) : "01");
-			requests.add(toSectionRequest(subj, sectionNum, candidateIds, item.patternStyle(), allUsers, equipByIdOrType));
+			requests.add(toSectionRequest(subj, sectionNum, candidateIds, item.patternStyle(),
+					allUsers, roomOptions, equipByIdOrType));
 		}
 		return requests;
 	}
@@ -310,6 +318,7 @@ public class DefaultAutoScheduleService implements AutoScheduleService {
 			List<String> explicitInstructors,
 			String patternStyle,
 			List<AppUserEntity> allUsers,
+			List<RoomOption> roomOptions,
 			Map<String, EquipmentEntity> equipByIdOrType
 	) {
 		int enrolled = 0;
@@ -321,20 +330,42 @@ public class DefaultAutoScheduleService implements AutoScheduleService {
 			enrolled = 0;
 		}
 
-		Set<String> fixedEquip = new LinkedHashSet<>();
-		List<EquipmentNeed> portableNeeds = new ArrayList<>();
-		for (String itemType : subj.getTypicalEquipment()) {
-			EquipmentEntity portable = equipByIdOrType.get(itemType.toLowerCase());
-			if (portable != null) {
-				portableNeeds.add(new EquipmentNeed(portable.getId(), 1));
-			} else {
-				fixedEquip.add(itemType);
+		// Collect fixed equipment available across matching rooms so we don't starve portable gear (e.g., Projectors).
+		Set<String> roomFixedLower = new HashSet<>();
+		for (RoomOption room : roomOptions) {
+			if (subj.getDefaultRoomType() == null || room.roomType() == subj.getDefaultRoomType()) {
+				for (String fe : room.fixedEquipment()) {
+					roomFixedLower.add(fe.trim().toLowerCase(Locale.ROOT));
+				}
+			}
+		}
+		if (roomFixedLower.isEmpty()) {
+			for (RoomOption room : roomOptions) {
+				for (String fe : room.fixedEquipment()) {
+					roomFixedLower.add(fe.trim().toLowerCase(Locale.ROOT));
+				}
 			}
 		}
 
-		List<String> candidates = explicitInstructors != null
-				? explicitInstructors
-				: defaultInstructorsFor(subj, allUsers);
+		Set<String> preferredEquip = new LinkedHashSet<>();
+		List<EquipmentNeed> portableNeeds = new ArrayList<>();
+		for (String itemType : subj.getTypicalEquipment()) {
+			String key = itemType.trim().toLowerCase(Locale.ROOT);
+			if (roomFixedLower.contains(key)) {
+				preferredEquip.add(itemType);
+			} else {
+				EquipmentEntity portable = equipByIdOrType.get(key);
+				if (portable != null) {
+					portableNeeds.add(new EquipmentNeed(portable.getId(), 1));
+				} else {
+					preferredEquip.add(itemType);
+				}
+			}
+		}
+
+		InstructorPool pool = explicitInstructors != null
+				? new InstructorPool(explicitInstructors, Set.copyOf(explicitInstructors))
+				: defaultInstructorPool(subj, allUsers);
 
 		return new SectionRequest(
 				subj.getId(),
@@ -344,31 +375,38 @@ public class DefaultAutoScheduleService implements AutoScheduleService {
 				sectionNumber,
 				subj.getCreditHours(),
 				subj.getDefaultRoomType(),
-				fixedEquip,
+				Set.of(),
 				portableNeeds,
 				enrolled,
-				candidates,
-				patternStyle);
+				pool.candidates(),
+				patternStyle,
+				pool.preferred(),
+				preferredEquip);
 	}
 
-	private static List<String> defaultInstructorsFor(SubjectEntity subj, List<AppUserEntity> allUsers) {
+	private static InstructorPool defaultInstructorPool(SubjectEntity subj, List<AppUserEntity> allUsers) {
+		List<String> allFaculty = allUsers.stream()
+				.filter(u -> u.getDepartment() != null && !u.getDepartment().isBlank())
+				.map(AppUserEntity::getId)
+				.toList();
+		if (allFaculty.isEmpty()) {
+			allFaculty = allUsers.stream().map(AppUserEntity::getId).toList();
+		}
+
 		if (subj.getDepartment() != null && !subj.getDepartment().isBlank()) {
 			List<String> deptMatches = allUsers.stream()
 					.filter(u -> subj.getDepartment().equalsIgnoreCase(u.getDepartment()))
 					.map(AppUserEntity::getId)
 					.toList();
 			if (!deptMatches.isEmpty()) {
-				return deptMatches;
+				// Department matches are preferred (0 penalty), but other faculty remain available as soft-penalized
+				// fallback candidates so 15+ courses in one small department don't fail unnecessarily.
+				Set<String> merged = new LinkedHashSet<>(deptMatches);
+				merged.addAll(allFaculty);
+				return new InstructorPool(List.copyOf(merged), Set.copyOf(deptMatches));
 			}
 		}
-		List<String> faculty = allUsers.stream()
-				.filter(u -> u.getDepartment() != null && !u.getDepartment().isBlank())
-				.map(AppUserEntity::getId)
-				.toList();
-		if (!faculty.isEmpty()) {
-			return faculty;
-		}
-		return allUsers.stream().map(AppUserEntity::getId).toList();
+		return new InstructorPool(allFaculty, Set.of());
 	}
 
 	private static String nextSectionNumber(List<SectionEntity> existing, String subjectId) {
@@ -458,5 +496,8 @@ public class DefaultAutoScheduleService implements AutoScheduleService {
 			throw new AccessDeniedException("Your account is not authorized to change timetables.");
 		}
 		return user;
+	}
+
+	private record InstructorPool(List<String> candidates, Set<String> preferred) {
 	}
 }

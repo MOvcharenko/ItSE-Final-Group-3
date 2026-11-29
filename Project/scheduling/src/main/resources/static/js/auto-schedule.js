@@ -1,5 +1,5 @@
 import { banner, dataTable, el } from './dom.js';
-import { field, select } from './forms.js';
+import { select } from './forms.js';
 import { meetingLines, plural } from './labels.js';
 import { api } from './scheduling-api.js';
 
@@ -23,8 +23,8 @@ function buildDefaultItems(subjects, sections, keepExisting) {
 
 /**
  * Opens the SAT/MaxSAT Auto-Fill Schedule modal for a Draft term.
- * Keeps generated options in browser memory so the Scheduler can compare Option 1, Option 2, ...
- * before manually clicking Apply to commit to the Draft term.
+ * Supports full optimal/feasible schedules, automatic best-effort PARTIAL placement when
+ * resources saturate, and a distortion/culprit report explaining unplaced or compromised sections.
  */
 export function openAutoScheduleModal({ term, subjects, sections, instructors, onApplied }) {
   let step = 'configure'; // 'configure' | 'preview'
@@ -181,7 +181,12 @@ export function openAutoScheduleModal({ term, subjects, sections, instructors, o
           messages.replaceChildren();
           renderPreview();
         },
-      }, `Option ${index + 1}`, option.solvable && el('span', { class: 'count' }, `${option.summary.convenienceScore}/100`))));
+      },
+      `Option ${index + 1}`,
+      option.solvable && el('span', { class: 'count' },
+        option.status === 'PARTIAL'
+          ? `${option.summary.totalPlaced}/${option.summary.totalPlaced + (option.unplaced?.length || 0)}`
+          : `${option.summary.convenienceScore}/100`))));
 
     if (!current.solvable) {
       bodyBox.replaceChildren(
@@ -198,13 +203,32 @@ export function openAutoScheduleModal({ term, subjects, sections, instructors, o
     }
 
     const s = current.summary;
+    const totalRequested = s.totalPlaced + (current.unplaced?.length || 0);
+    const partial = current.status === 'PARTIAL';
     const summaryStrip = el('div', { class: 'auto-summary' },
+      partial && metric('Placed', `${s.totalPlaced}/${totalRequested}`),
       metric('Convenience', `${s.convenienceScore}/100`),
       metric('Conflicts', '0'),
       metric('Split Days (6h+)', String(s.splitDayCount)),
       metric('Pref. Matched', `${s.preferredSlotsMatched}/${s.totalPlaced}`),
-      metric('Edge Hours', String(s.edgeHourSections)),
       metric('SAT Solver', `${s.solveTimeMs} ms (${s.satVariables} vars, ${s.satClauses} clauses)`));
+
+    const unplacedBox = partial && current.unplaced?.length > 0 && el('div', { class: 'auto-culprit-box auto-culprit-unplaced' },
+      el('strong', {}, `Unplaced / Blocking Lectures (${current.unplaced.length})`),
+      el('p', { class: 'muted' }, 'These lectures could not fit without causing a room, instructor, or equipment conflict:'),
+      el('ul', { class: 'auto-culprit-list' },
+        current.unplaced.map((item) => el('li', {},
+          el('strong', {}, `${item.courseCode} · ${item.sectionNumber}`),
+          ` — ${item.reason}`))));
+
+    const distortionsBox = current.distortions?.length > 0 && el('div', { class: 'auto-culprit-box auto-culprit-distortion' },
+      el('strong', {}, 'High-Distortion Lectures'),
+      el('p', { class: 'muted' }, 'Placed sections that caused the highest schedule compromises (split days, edge hours, fallbacks):'),
+      el('ul', { class: 'auto-culprit-list' },
+        current.distortions.map((d) => el('li', {},
+          el('strong', {}, `${d.courseCode} · ${d.sectionNumber}`),
+          el('span', { class: 'tag draft auto-distortion-tag' }, `+${d.distortionScore} distortion`),
+          ` ${d.reasons.join('; ')}`)));
 
     const table = dataTable([
       { label: 'Course', cell: (p) => [el('strong', {}, p.courseCode), ` · ${p.sectionNumber}`] },
@@ -213,11 +237,18 @@ export function openAutoScheduleModal({ term, subjects, sections, instructors, o
       { label: 'Weekly Schedule', cell: (p) => meetingLines(p.meetings).map((line) => el('div', { class: 'nowrap' }, line)) },
     ], current.placements);
 
-    bodyBox.replaceChildren(tabs, summaryStrip, el('div', { class: 'scroll-x' }, table));
+    bodyBox.replaceChildren(...[
+      tabs,
+      partial && current.diagnostics?.[0] && banner(current.diagnostics[0]),
+      summaryStrip,
+      unplacedBox,
+      distortionsBox,
+      el('div', { class: 'scroll-x' }, table),
+    ].filter(Boolean));
 
-    actionsBox.replaceChildren(
+    actionsBox.replaceChildren(...[
       el('button', { class: 'btn', type: 'button', disabled: busy, onclick: () => { step = 'configure'; messages.replaceChildren(); render(); } }, 'Back to settings'),
-      el('button', {
+      !partial && el('button', {
         class: 'btn',
         type: 'button',
         disabled: busy,
@@ -228,7 +259,10 @@ export function openAutoScheduleModal({ term, subjects, sections, instructors, o
         type: 'button',
         disabled: busy,
         onclick: () => applyOption(current),
-      }, busy ? 'Applying…' : `Apply Option ${activeOption + 1} to Draft`));
+      }, busy ? 'Applying…' : (partial
+        ? `Apply ${current.placements.length} Placed Sections to Draft`
+        : `Apply Option ${activeOption + 1} to Draft`)),
+    ].filter(Boolean));
   }
 
   function metric(label, value) {
