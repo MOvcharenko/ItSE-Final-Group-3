@@ -16,4 +16,8 @@ public interface AppUserRepository extends JpaRepository<AppUserEntity, String> 
 	/** Empty for an unknown user or a scheduler with no rows: they may not change anything (TR3.4). */
 	@Query("select d from AppUserEntity u join u.authorizedDepartments d where u.id = :id")
 	Set<String> findAuthorizedDepartments(@Param("id") String id);
+
+	/** IDs of accounts that manage scheduler departments (used to avoid picking pure schedulers as default instructors). */
+	@Query("select distinct u.id from AppUserEntity u join u.authorizedDepartments d")
+	Set<String> findSchedulerIds();
 }

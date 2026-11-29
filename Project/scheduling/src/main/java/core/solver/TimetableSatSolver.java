@@ -61,6 +61,7 @@ public final class TimetableSatSolver {
 	private static final int SPLIT_DAY_PENALTY = 40;
 	private static final int OUT_OF_DEPT_INSTRUCTOR_PENALTY = 35;
 	private static final int DEPT_SPLIT_PENALTY = 25;
+	private static final int WORKLOAD_OVERLOAD_PENALTY = 18;
 	private static final int WIDE_SPAN_PENALTY = 18;
 	private static final int MARATHON_PENALTY = 15;
 	private static final int ROOM_TYPE_FALLBACK_PENALTY = 15;
@@ -908,6 +909,9 @@ public final class TimetableSatSolver {
 			}
 		}
 
+		// 4. Universal soft instructor workload balancing (prevents overloading one lecturer when others are open)
+		addInstructorWorkloadBalancePenalties(solver, prep, iVar, objWeights);
+
 		// User-configurable MaxSAT convenience preferences
 		if (opts.preferPrimeHours()) {
 			for (int s = 0; s < domains.size(); s++) {
@@ -1092,6 +1096,82 @@ public final class TimetableSatSolver {
 				solver.addClause(new VecInt(new int[] { -bands[b], -bands[b + 1], -bands[b + 2], -bands[b + 3], fatVar }));
 				addWeight(objWeights, fatVar, marathonWeight);
 			}
+		}
+	}
+
+	/**
+	 * Universal soft workload balancing: computes each instructor's fair-share section load
+	 * across their eligible pools (including already-fixed sections) and softly penalizes
+	 * assigning extra sections beyond that target using compact unary excess variables.
+	 */
+	private static void addInstructorWorkloadBalancePenalties(IPBSolver solver, PreparedProblem prep,
+			int[][] iVar, Map<Integer, Integer> objWeights) throws ContradictionException {
+		Map<String, List<Integer>> instSectionVars = new LinkedHashMap<>();
+		Map<String, Double> expectedNew = new HashMap<>();
+		Map<String, Set<String>> peers = new HashMap<>();
+
+		for (int s = 0; s < prep.domains.size(); s++) {
+			SectionDomain d = prep.domains.get(s);
+			Set<String> pref = d.request.preferredInstructorIds();
+			List<InstructorOption> effectivePool = new ArrayList<>();
+			for (int m = 0; m < d.instructors.size(); m++) {
+				InstructorOption opt = d.instructors.get(m);
+				instSectionVars.computeIfAbsent(opt.instructorId(), k -> new ArrayList<>()).add(iVar[s][m]);
+				if (pref.isEmpty() || pref.contains(opt.instructorId())) {
+					effectivePool.add(opt);
+				}
+			}
+			if (effectivePool.isEmpty()) {
+				effectivePool.addAll(d.instructors);
+			}
+			double share = 1.0 / effectivePool.size();
+			for (InstructorOption opt : effectivePool) {
+				expectedNew.merge(opt.instructorId(), share, Double::sum);
+				Set<String> peerSet = peers.computeIfAbsent(opt.instructorId(), k -> new HashSet<>());
+				for (InstructorOption p : effectivePool) {
+					peerSet.add(p.instructorId());
+				}
+			}
+		}
+
+		for (Map.Entry<String, List<Integer>> entry : instSectionVars.entrySet()) {
+			String instId = entry.getKey();
+			List<Integer> assignedVars = entry.getValue();
+			int maxNew = assignedVars.size();
+			int fixedCount = prep.fixedByInstructor.getOrDefault(instId, List.of()).size();
+			if (maxNew == 0 || (maxNew == 1 && fixedCount == 0)) {
+				continue;
+			}
+			Set<String> peerSet = peers.getOrDefault(instId, Set.of());
+			double avgPeerFixed = 0.0;
+			if (!peerSet.isEmpty()) {
+				int sumFixed = 0;
+				for (String pid : peerSet) {
+					sumFixed += prep.fixedByInstructor.getOrDefault(pid, List.of()).size();
+				}
+				avgPeerFixed = (double) sumFixed / peerSet.size();
+			}
+
+			int targetTotal = Math.max(1, (int) Math.ceil(expectedNew.getOrDefault(instId, 0.0) + avgPeerFixed - 1e-9));
+			int targetNew = Math.max(0, targetTotal - fixedCount);
+			if (targetNew >= maxNew) {
+				continue;
+			}
+
+			int maxExcess = maxNew - targetNew;
+			int[] over = allocateVars(solver, maxExcess);
+			VecInt lits = new VecInt(assignedVars.size() + maxExcess);
+			for (int v : assignedVars) {
+				lits.push(v);
+			}
+			for (int e = 0; e < maxExcess; e++) {
+				addWeight(objWeights, over[e], WORKLOAD_OVERLOAD_PENALTY);
+				lits.push(-over[e]);
+				if (e > 0) {
+					solver.addClause(new VecInt(new int[] { -over[e], over[e - 1] }));
+				}
+			}
+			solver.addAtMost(lits, targetNew + maxExcess);
 		}
 	}
 

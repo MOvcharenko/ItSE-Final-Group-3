@@ -14,7 +14,9 @@ import java.util.stream.Collectors;
 
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import api.dto.AutoScheduleApplyRequest;
 import api.dto.AutoScheduleRequest;
@@ -38,6 +40,7 @@ import domain.EquipmentNeed;
 import domain.ResourceStatus;
 import integration.SisClient;
 import integration.SisUnavailableException;
+import integration.StaffDirectory;
 import persistence.AppUserEntity;
 import persistence.AppUserRepository;
 import persistence.BookingEntity;
@@ -76,8 +79,10 @@ public class DefaultAutoScheduleService implements AutoScheduleService {
 	private final InstructorAvailabilityRepository availabilities;
 	private final BookingRepository bookings;
 	private final SisClient sis;
+	private final StaffDirectory staffDirectory;
 	private final TimetableService timetableService;
 	private final CurrentUserProvider currentUser;
+	private final TransactionTemplate readTx;
 	private final TimetableSatSolver solver = new TimetableSatSolver();
 
 	public DefaultAutoScheduleService(
@@ -90,8 +95,10 @@ public class DefaultAutoScheduleService implements AutoScheduleService {
 			InstructorAvailabilityRepository availabilities,
 			BookingRepository bookings,
 			SisClient sis,
+			StaffDirectory staffDirectory,
 			TimetableService timetableService,
-			CurrentUserProvider currentUser
+			CurrentUserProvider currentUser,
+			PlatformTransactionManager transactionManager
 	) {
 		this.terms = terms;
 		this.sections = sections;
@@ -102,14 +109,24 @@ public class DefaultAutoScheduleService implements AutoScheduleService {
 		this.availabilities = availabilities;
 		this.bookings = bookings;
 		this.sis = sis;
+		this.staffDirectory = staffDirectory;
 		this.timetableService = timetableService;
 		this.currentUser = currentUser;
+		this.readTx = new TransactionTemplate(transactionManager);
+		this.readTx.setReadOnly(true);
 	}
 
 	@Override
-	@Transactional(readOnly = true)
 	public AutoScheduleView preview(String termId, AutoScheduleRequest request) {
 		CurrentUser user = requireSchedulerEditor();
+		// Sync staff profiles outside any read-only transaction before reading catalog & users.
+		staffDirectory.refreshProfiles();
+		AutoScheduleInput input = readTx.execute(status -> loadPreviewInput(termId, request, user));
+		AutoScheduleResult result = solver.solve(input);
+		return AutoScheduleView.fromResult(termId, result);
+	}
+
+	private AutoScheduleInput loadPreviewInput(String termId, AutoScheduleRequest request, CurrentUser user) {
 		TermEntity term = terms.findById(termId).orElseThrow(() -> NotFoundException.of("Term", termId));
 		if (term.isPublished()) {
 			throw new ConflictingStateException("Only Draft terms can be auto-scheduled.");
@@ -129,6 +146,7 @@ public class DefaultAutoScheduleService implements AutoScheduleService {
 				.toList();
 
 		List<AppUserEntity> allUsers = users.findAll();
+		Set<String> schedulerIds = users.findSchedulerIds();
 		Map<String, AppUserEntity> userById = allUsers.stream()
 				.collect(Collectors.toMap(AppUserEntity::getId, u -> u, (a, b) -> a, LinkedHashMap::new));
 		List<InstructorOption> instructorOptions = allUsers.stream()
@@ -149,7 +167,7 @@ public class DefaultAutoScheduleService implements AutoScheduleService {
 
 		List<SectionRequest> sectionRequests = resolveSectionRequests(
 				req, keepExisting, user, existingSections, allSubjects, subjectById,
-				allUsers, userById, roomOptions, equipByIdOrType);
+				allUsers, userById, schedulerIds, roomOptions, equipByIdOrType);
 
 		List<ScheduledMeeting> fixedSnapshots = keepExisting
 				? toFixedSnapshots(existingSections, userById, equipCatalog)
@@ -206,12 +224,9 @@ public class DefaultAutoScheduleService implements AutoScheduleService {
 				req.optimizeRoomFit() == null || req.optimizeRoomFit(),
 				SOLVER_TIMEOUT_MS);
 
-		AutoScheduleInput input = new AutoScheduleInput(
+		return new AutoScheduleInput(
 				sectionRequests, roomOptions, instructorOptions, fixedSnapshots,
 				approvedBookings, availBlocks, equipCatalog, sharedLookup, excluded, solverOptions);
-
-		AutoScheduleResult result = solver.solve(input);
-		return AutoScheduleView.fromResult(termId, result);
 	}
 
 	@Override
@@ -260,6 +275,7 @@ public class DefaultAutoScheduleService implements AutoScheduleService {
 			Map<String, SubjectEntity> subjectById,
 			List<AppUserEntity> allUsers,
 			Map<String, AppUserEntity> userById,
+			Set<String> schedulerIds,
 			List<RoomOption> roomOptions,
 			Map<String, EquipmentEntity> equipByIdOrType
 	) {
@@ -276,7 +292,7 @@ public class DefaultAutoScheduleService implements AutoScheduleService {
 					continue;
 				}
 				String nextNum = keepExisting ? nextSectionNumber(existingSections, subj.getId()) : "01";
-				requests.add(toSectionRequest(subj, nextNum, null, "AUTO", allUsers, roomOptions, equipByIdOrType));
+				requests.add(toSectionRequest(subj, nextNum, null, "AUTO", allUsers, schedulerIds, roomOptions, equipByIdOrType));
 			}
 			return requests;
 		}
@@ -307,7 +323,7 @@ public class DefaultAutoScheduleService implements AutoScheduleService {
 					? item.sectionNumber()
 					: (keepExisting ? nextSectionNumber(existingSections, subj.getId()) : "01");
 			requests.add(toSectionRequest(subj, sectionNum, candidateIds, item.patternStyle(),
-					allUsers, roomOptions, equipByIdOrType));
+					allUsers, schedulerIds, roomOptions, equipByIdOrType));
 		}
 		return requests;
 	}
@@ -318,6 +334,7 @@ public class DefaultAutoScheduleService implements AutoScheduleService {
 			List<String> explicitInstructors,
 			String patternStyle,
 			List<AppUserEntity> allUsers,
+			Set<String> schedulerIds,
 			List<RoomOption> roomOptions,
 			Map<String, EquipmentEntity> equipByIdOrType
 	) {
@@ -365,7 +382,7 @@ public class DefaultAutoScheduleService implements AutoScheduleService {
 
 		InstructorPool pool = explicitInstructors != null
 				? new InstructorPool(explicitInstructors, Set.copyOf(explicitInstructors))
-				: defaultInstructorPool(subj, allUsers);
+				: defaultInstructorPool(subj, allUsers, schedulerIds);
 
 		return new SectionRequest(
 				subj.getId(),
@@ -384,29 +401,34 @@ public class DefaultAutoScheduleService implements AutoScheduleService {
 				preferredEquip);
 	}
 
-	private static InstructorPool defaultInstructorPool(SubjectEntity subj, List<AppUserEntity> allUsers) {
-		List<String> allFaculty = allUsers.stream()
-				.filter(u -> u.getDepartment() != null && !u.getDepartment().isBlank())
+	private static InstructorPool defaultInstructorPool(
+			SubjectEntity subj,
+			List<AppUserEntity> allUsers,
+			Set<String> schedulerIds
+	) {
+		List<String> allInstructors = allUsers.stream()
+				.filter(u -> (u.getDepartment() != null && !u.getDepartment().isBlank())
+						|| !schedulerIds.contains(u.getId()))
 				.map(AppUserEntity::getId)
 				.toList();
-		if (allFaculty.isEmpty()) {
-			allFaculty = allUsers.stream().map(AppUserEntity::getId).toList();
+		if (allInstructors.isEmpty()) {
+			allInstructors = allUsers.stream().map(AppUserEntity::getId).toList();
 		}
 
 		if (subj.getDepartment() != null && !subj.getDepartment().isBlank()) {
-			List<String> deptMatches = allUsers.stream()
-					.filter(u -> subj.getDepartment().equalsIgnoreCase(u.getDepartment()))
-					.map(AppUserEntity::getId)
+			List<String> deptMatches = allInstructors.stream()
+					.filter(id -> allUsers.stream()
+							.anyMatch(u -> u.getId().equals(id) && subj.getDepartment().equalsIgnoreCase(u.getDepartment())))
 					.toList();
 			if (!deptMatches.isEmpty()) {
 				// Department matches are preferred (0 penalty), but other faculty remain available as soft-penalized
 				// fallback candidates so 15+ courses in one small department don't fail unnecessarily.
 				Set<String> merged = new LinkedHashSet<>(deptMatches);
-				merged.addAll(allFaculty);
+				merged.addAll(allInstructors);
 				return new InstructorPool(List.copyOf(merged), Set.copyOf(deptMatches));
 			}
 		}
-		return new InstructorPool(allFaculty, Set.of());
+		return new InstructorPool(allInstructors, Set.of());
 	}
 
 	private static String nextSectionNumber(List<SectionEntity> existing, String subjectId) {
