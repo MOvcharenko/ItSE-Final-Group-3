@@ -1,0 +1,42 @@
+services:
+  scheduling:
+    build: .
+    ports:
+      - "${SCHEDULING_BIND_ADDRESS:-127.0.0.1}:${SCHEDULING_HTTP_PORT:-8081}:8081"
+    environment:
+      SPRING_PROFILES_ACTIVE: core
+      SERVER_PORT: "8081"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://scheduling-db:5432/scheduling
+      SPRING_DATASOURCE_USERNAME: scheduling
+      SPRING_DATASOURCE_PASSWORD: ${SCHEDULING_DB_PASSWORD:?Set SCHEDULING_DB_PASSWORD}
+      SCHEDULING_CORE_API_URL: ${SCHEDULING_CORE_API_URL:-http://host.docker.internal:8000}
+      SCHEDULING_CORE_PORTAL_URL: ${SCHEDULING_CORE_PORTAL_URL:-http://localhost:5173}
+      SCHEDULING_CORE_ACCOUNT_URL: ${SCHEDULING_CORE_ACCOUNT_URL:-}
+      SCHEDULING_MODULE_KEY: ${SCHEDULING_MODULE_KEY:-}
+      SCHEDULING_CORE_STAFF_ENABLED: ${SCHEDULING_CORE_STAFF_ENABLED:-false}
+    depends_on:
+      scheduling-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/health"]
+      start_period: 180s
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  scheduling-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: scheduling
+      POSTGRES_USER: scheduling
+      POSTGRES_PASSWORD: ${SCHEDULING_DB_PASSWORD:?Set SCHEDULING_DB_PASSWORD}
+    volumes:
+      - scheduling-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "scheduling", "-d", "scheduling"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+volumes:
+  scheduling-data:

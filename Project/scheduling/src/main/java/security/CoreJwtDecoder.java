@@ -3,6 +3,7 @@ package security;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.oauth2.jwt.BadJwtException;
@@ -22,6 +23,13 @@ import integration.CorePlatformClient.Introspection;
 class CoreJwtDecoder implements JwtDecoder {
 
 	static final String MODULE = "scheduling";
+
+	/**
+	 * Core permissions that grant the Scheduler role to an Administrator, Staff, Operator or Viewer account.
+	 * "scheduling.manage" is the current integration contract; "scheduling.schedule" is the name in Core's
+	 * proposal. Both are accepted until Core confirms which one it ships; drop the unused one afterwards.
+	 */
+	static final Set<String> SCHEDULER_PERMISSIONS = Set.of("scheduling.manage", "scheduling.schedule");
 
 	private final CorePlatformClient core;
 	private final Clock clock;
@@ -70,7 +78,7 @@ class CoreJwtDecoder implements JwtDecoder {
 			case "Faculty" -> Role.INSTRUCTOR;
 			case "Student" -> Role.STUDENT;
 			case "Administrator", "Staff", "Operator", "Viewer" ->
-				result.permissions().contains("scheduling.manage") ? Role.SCHEDULER : null;
+				result.permissions().stream().anyMatch(SCHEDULER_PERMISSIONS::contains) ? Role.SCHEDULER : null;
 			default -> null;
 		};
 	}

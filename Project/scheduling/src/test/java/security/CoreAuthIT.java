@@ -112,6 +112,8 @@ class CoreAuthIT {
 		mvc.perform(get("/api/me").header(HttpHeaders.AUTHORIZATION, "Bearer scheduler"))
 				.andExpect(status().isOk());
 		assertThat(users.findAuthorizedDepartments("42")).contains("Computer Science");
+		mvc.perform(get("/api/me").header(HttpHeaders.AUTHORIZATION, "Bearer scheduler-proposed"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.role").value("SCHEDULER"));
 		mvc.perform(get("/api/me").header(HttpHeaders.AUTHORIZATION, "Bearer operator"))
 				.andExpect(status().isForbidden());
 		mvc.perform(get("/api/me").header(HttpHeaders.AUTHORIZATION, "Bearer viewer"))
@@ -217,6 +219,7 @@ class CoreAuthIT {
 		String department = "scheduler".equals(token) ? ",\"department\":\"Computer Science\"" : "";
 		String permissions = switch (token) {
 			case "scheduler", "scheduler-no-departments", "opaque-launch-token" -> "\"modules.scheduling\",\"scheduling.manage\"";
+			case "scheduler-proposed" -> "\"modules.scheduling\",\"scheduling.schedule\"";
 			case "unauthorized-student" -> "";
 			default -> "\"modules.scheduling\"";
 		};
