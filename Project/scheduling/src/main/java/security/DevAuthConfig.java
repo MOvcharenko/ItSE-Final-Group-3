@@ -7,6 +7,7 @@ import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
 import java.time.Clock;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
@@ -32,6 +33,7 @@ import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
  */
 @Configuration
 @Profile({ "local", "dev", "test", "shared" })
+@ConditionalOnProperty(name = "scheduling.auth.mode", havingValue = "dev")
 public class DevAuthConfig {
 
 	static final String ISSUER = "https://core-platform.dev.local";

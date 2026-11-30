@@ -228,7 +228,7 @@ export function openAutoScheduleModal({ term, subjects, sections, instructors, o
         current.distortions.map((d) => el('li', {},
           el('strong', {}, `${d.courseCode} · ${d.sectionNumber}`),
           el('span', { class: 'tag draft auto-distortion-tag' }, `+${d.distortionScore} distortion`),
-          ` ${d.reasons.join('; ')}`)));
+          ` ${d.reasons.join('; ')}`))));
 
     const table = dataTable([
       { label: 'Course', cell: (p) => [el('strong', {}, p.courseCode), ` · ${p.sectionNumber}`] },

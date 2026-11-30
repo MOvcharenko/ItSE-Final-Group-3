@@ -1,0 +1,13 @@
+server:
+  port: ${SCHEDULING_PORT:8081}
+
+scheduling:
+  directory:
+    core-enabled: ${SCHEDULING_CORE_STAFF_ENABLED:false}
+  auth:
+    mode: core
+    account-uri: ${SCHEDULING_CORE_ACCOUNT_URL:}
+    core:
+      api-url: ${SCHEDULING_CORE_API_URL:}
+      portal-url: ${SCHEDULING_CORE_PORTAL_URL:}
+      module-key: ${SCHEDULING_MODULE_KEY:}

@@ -4,6 +4,8 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.UUID;
 
+import org.hibernate.annotations.DynamicUpdate;
+
 import domain.ResourceStatus;
 import domain.RoomType;
 import jakarta.persistence.CollectionTable;
@@ -18,6 +20,7 @@ import jakarta.persistence.Table;
 
 /** Room catalog entry (TR2.4, table room). Never deleted once booked: set a status instead (FR2.5). */
 @Entity
+@DynamicUpdate
 @Table(name = "room")
 public class RoomEntity extends AssignedIdEntity {
 
@@ -50,11 +53,16 @@ public class RoomEntity extends AssignedIdEntity {
 	public RoomEntity(String id, String name, String building, int capacity, RoomType roomType,
 			Set<String> fixedEquipment) {
 		super(id);
+		updateDetails(name, building, capacity, roomType, fixedEquipment);
+	}
+
+	public void updateDetails(String name, String building, int capacity, RoomType roomType, Set<String> fixedEquipment) {
 		this.name = name;
 		this.building = building;
 		this.capacity = capacity;
 		this.roomType = roomType;
-		this.fixedEquipment = new LinkedHashSet<>(fixedEquipment);
+		this.fixedEquipment.retainAll(fixedEquipment);
+		this.fixedEquipment.addAll(fixedEquipment);
 	}
 
 	public static RoomEntity create(String name, String building, int capacity, RoomType roomType,

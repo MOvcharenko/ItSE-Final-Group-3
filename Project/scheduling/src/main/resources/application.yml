@@ -30,6 +30,13 @@ scheduling:
     scope: openid profile email
 
 management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        liveness:
+          additional-path: server:/health
   endpoints:
     web:
       exposure:

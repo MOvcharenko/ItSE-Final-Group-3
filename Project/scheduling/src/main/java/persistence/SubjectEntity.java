@@ -50,12 +50,18 @@ public class SubjectEntity extends AssignedIdEntity {
 	public SubjectEntity(String id, String courseCode, String title, int creditHours, RoomType defaultRoomType,
 			String department, Set<String> typicalEquipment) {
 		super(id);
+		updateDetails(courseCode, title, creditHours, defaultRoomType, department, typicalEquipment);
+	}
+
+	public void updateDetails(String courseCode, String title, int creditHours, RoomType defaultRoomType,
+			String department, Set<String> typicalEquipment) {
 		this.courseCode = courseCode;
 		this.title = title;
 		this.creditHours = creditHours;
 		this.defaultRoomType = defaultRoomType;
 		this.department = department;
-		this.typicalEquipment = new LinkedHashSet<>(typicalEquipment);
+		this.typicalEquipment.retainAll(typicalEquipment);
+		this.typicalEquipment.addAll(typicalEquipment);
 	}
 
 	public static SubjectEntity create(String courseCode, String title, int creditHours, RoomType defaultRoomType,

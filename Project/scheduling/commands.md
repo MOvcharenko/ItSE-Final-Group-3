@@ -66,6 +66,56 @@ You should see `"status":"UP"`.
 - **To use the web UI,** open `http://localhost:8080/` in a browser and sign in as Maya Brooks, the Scheduler. The app starts empty: add subjects and rooms under **Catalog**, then a term and its sections under **Timetable**, and publish the term so that the other accounts can see it.
 - **Tokens stop working when the app restarts,** so get a new one. In the dev profile the database is in memory too, so restarting also deletes all data.
 
+### Option: connect to Core Platform
+
+The `core` profile enables ticket exchange and token introspection. Supply these variables to the Scheduling process.
+
+| Variable | Value |
+| --- | --- |
+| `SCHEDULING_CORE_API_URL` | Core backend URL reachable from the Scheduling server |
+| `SCHEDULING_CORE_PORTAL_URL` | Core portal URL reachable from the browser |
+| `SCHEDULING_MODULE_KEY` | Server-only key registered for Scheduling in Core |
+| `SCHEDULING_CORE_ACCOUNT_URL` | Optional browser URL for account management |
+| `SPRING_DATASOURCE_URL` | Scheduling database JDBC URL |
+| `SPRING_DATASOURCE_USERNAME` and `SPRING_DATASOURCE_PASSWORD` | Scheduling database credentials |
+
+From `Project/scheduling`, run `.\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=core"` on Windows or `./mvnw spring-boot:run -Dspring-boot.run.profiles=core` on macOS or Linux. Scheduling listens on port `8081` by default. Register `/signin-callback.html` on that browser origin as the Core module callback. The liveness endpoint is `GET /health`.
+
+Core tickets are currently unbound to the browser. Use the profile for local integration while the teams agree on browser binding and confirm the portal launch route. Register `http://localhost:8081/signin-callback.html` for local testing with the default port. Exclude callback query strings from any proxy or server access logs. Scheduling sends global logout through Core's backend, then opens the portal's `/login` page.
+
+Core's `Faculty` and `Student` roles map to instructor and student. A Core administrator or staff account needs `scheduling.manage` or `scheduling.schedule` to become a scheduler. Both names are accepted until Core confirms which one it ships. Scheduler edits also require a matching `department` from introspection. Use the same department text in the Scheduling catalog and Core. The Core staff directory is disabled by default while its endpoint is pending. Signed-in staff profiles use the Core user ID as their display name until Core supplies names.
+
+Use a separate Scheduling database for the integration demo until the teams agree which existing records and user IDs to carry over.
+
+### Run Scheduling and PostgreSQL with Docker Compose
+
+From `Project/scheduling`, copy `.env.compose.example` to `.env.compose` and set `SCHEDULING_DB_PASSWORD` and the Core-provided `SCHEDULING_MODULE_KEY`. Start the services with Docker Compose.
+
+```sh
+docker compose --env-file .env.compose up --build --wait --wait-timeout 240
+```
+
+Scheduling listens at `http://localhost:8081` by default. PostgreSQL stays on the Compose network and stores data in the `scheduling-data` volume. Flyway initializes the database at startup. The default backend URL uses `host.docker.internal:8000` for Core running on the Docker Desktop host. Set `SCHEDULING_CORE_API_URL` to the backend's service name when it joins the shared Compose network. Keep `SCHEDULING_CORE_PORTAL_URL` browser-accessible. [Docker Compose startup order](https://docs.docker.com/compose/how-tos/startup-order/)
+
+This Compose setup uses the `core` profile and the registered callback at `http://localhost:8081/signin-callback.html`. For a local demo with test accounts, run the `dev` profile with its in-memory database as shown earlier. Set `SCHEDULING_CORE_STAFF_ENABLED=true` after the Core staff endpoint and response have been verified.
+
+### Core reporting endpoint
+
+Send `GET /reports?period=<term-id>` with a Scheduling bearer token that maps to `SCHEDULER`. The term ID comes from Scheduling's `GET /api/terms`. Both draft and published terms can be reported. A missing or blank period returns `400` and an unknown term returns `404`.
+
+```json
+{
+  "rows": [
+    {"metric": "section_count", "value": 12},
+    {"metric": "placed_section_count", "value": 10},
+    {"metric": "rooms_used", "value": 4},
+    {"metric": "weekly_scheduled_room_minutes", "value": 950}
+  ]
+}
+```
+
+A placed section has a room assigned. The weekly room minutes sum the durations of its recurring meetings. One-off meetings are excluded, and overlapping sections contribute their minutes separately. The response contains aggregate counts only.
+
 ## Sign in
 
 These test accounts exist in the `local`, `dev` and `test` profiles:

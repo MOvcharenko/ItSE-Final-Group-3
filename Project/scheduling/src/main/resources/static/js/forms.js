@@ -97,24 +97,18 @@ export function openDetails(title, items) {
  * stays there to be corrected. If it returns false (the user backed out of a confirmation), the form stays open as is.
  * The dialog lives inside #app, so returning to sign-in removes it too.
  */
-export function openForm({ title, note, submitLabel, closeLabel = 'Cancel', body, onSubmit }) {
+export function openForm({ title, note, submitLabel, closeLabel = 'Cancel', body, onSubmit, onRemove }) {
   const messages = el('div', { class: 'messages' });
   const submit = el('button', { class: 'btn primary', type: 'submit' }, submitLabel);
+  const remove = onRemove && el('button', {
+    class: 'btn danger-line', type: 'button', onclick: () => run(onRemove),
+  }, 'Remove section');
   const titleId = `dialog-title-${nextId++}`;
   const dialog = el('dialog', { class: 'dialog', 'aria-labelledby': titleId, onclose: () => dialog.remove() },
     el('form', {
-      onsubmit: async (event) => {
+      onsubmit: (event) => {
         event.preventDefault();
-        submit.disabled = true;
-        try {
-          if (await onSubmit(new FormData(event.target)) === false) return;
-          dialog.close();
-        } catch (error) {
-          messages.replaceChildren(banner(error.message));
-          dialog.scrollTop = 0;
-        } finally {
-          submit.disabled = false;
-        }
+        run(() => onSubmit(new FormData(event.target)));
       },
     },
       el('h2', { id: titleId }, title),
@@ -122,8 +116,25 @@ export function openForm({ title, note, submitLabel, closeLabel = 'Cancel', body
       messages,
       el('div', { class: 'form-body' }, body),
       el('div', { class: 'form-actions' },
+        remove,
         el('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, closeLabel),
         submit)));
+
+  async function run(action) {
+    if (submit.disabled) return;
+    submit.disabled = true;
+    if (remove) remove.disabled = true;
+    try {
+      if (await action() !== false) dialog.close();
+    } catch (error) {
+      messages.replaceChildren(banner(error.message));
+      dialog.scrollTop = 0;
+    } finally {
+      submit.disabled = false;
+      if (remove) remove.disabled = false;
+    }
+  }
+
   document.getElementById('app').append(dialog);
   dialog.showModal();
 }

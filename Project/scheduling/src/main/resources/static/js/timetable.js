@@ -608,15 +608,26 @@ export function timetableScreen(user, setTopbar) {
   }
 
   async function removeSection(section) {
-    const { term } = state;
-    const warning = term.status === 'PUBLISHED' ? ' Those affected will get a cancellation notice.' : '';
-    if (!confirm(`Remove ${section.courseCode} section ${section.sectionNumber}?${warning}`)) return;
     try {
-      await api.removeSection(term.id, section.id);
-      messages.replaceChildren();
-      await selectTerm(term.id);
+      await confirmRemoveSection(state.term, section);
     } catch (error) {
       showError(error);
+    }
+  }
+
+  async function confirmRemoveSection(term, section) {
+    const warning = term.status === 'PUBLISHED' ? ' Those affected will get a cancellation notice.' : '';
+    if (!confirm(`Remove ${section.courseCode} section ${section.sectionNumber} and all its meetings?${warning}`)) return false;
+    await api.removeSection(term.id, section.id);
+    messages.replaceChildren();
+    try {
+      await selectTerm(term.id);
+    } catch (error) {
+      if (state.term?.id === term.id) {
+        state.sections = state.sections.filter((item) => item.id !== section.id);
+        render();
+      }
+      showError(error, start);
     }
   }
 
@@ -652,6 +663,7 @@ export function timetableScreen(user, setTopbar) {
       title: section ? `Edit ${section.courseCode} section ${section.sectionNumber}` : `Add section to ${term.name}`,
       note: term.status === 'PUBLISHED' ? 'This term is published, so changing the room, times or instructors sends a notice to those affected.' : null,
       submitLabel: section ? 'Save changes' : 'Add section',
+      onRemove: section && (() => confirmRemoveSection(term, section)),
       body: [
         !section && field('Subject', subjectSelect),
         !section && field('Section number', numberInput),

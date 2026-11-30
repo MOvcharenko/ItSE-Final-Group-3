@@ -20,13 +20,20 @@ public interface CatalogService {
 	SubjectView addSubject(String courseCode, String title, int creditHours, RoomType defaultRoomType,
 			String department, List<String> typicalEquipment);
 
+	SubjectView updateSubject(String id, String courseCode, String title, int creditHours, RoomType defaultRoomType,
+			String department, List<String> typicalEquipment);
+
 	List<RoomView> listRooms();
 
 	RoomView addRoom(String name, String building, int capacity, RoomType roomType, List<String> fixedEquipment);
 
+	RoomView updateRoom(String id, String name, String building, int capacity, RoomType roomType, List<String> fixedEquipment);
+
 	List<EquipmentView> listEquipment();
 
 	EquipmentView addEquipment(String name, String itemType, int unitCount, String homeLocation);
+
+	EquipmentView updateEquipment(String id, String name, String itemType, int unitCount, String homeLocation);
 
 	/** MAINTENANCE / CHECKED_OUT hide the room from search but keep its booking history (FR2.5). */
 	RoomView setRoomStatus(String roomId, ResourceStatus status);

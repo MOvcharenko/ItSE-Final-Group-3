@@ -1,6 +1,5 @@
 package service;
 
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -58,38 +57,64 @@ public class CatalogServiceImpl implements CatalogService {
 	@Override
 	public SubjectView addSubject(String courseCode, String title, int creditHours, RoomType defaultRoomType,
 			String department, List<String> typicalEquipment) {
+		return saveSubject(null, courseCode, title, creditHours, defaultRoomType, department, typicalEquipment);
+	}
+
+	@Override
+	public SubjectView updateSubject(String id, String courseCode, String title, int creditHours, RoomType defaultRoomType,
+			String department, List<String> typicalEquipment) {
+		return saveSubject(id, courseCode, title, creditHours, defaultRoomType, department, typicalEquipment);
+	}
+
+	private SubjectView saveSubject(String id, String courseCode, String title, int creditHours, RoomType defaultRoomType,
+			String department, List<String> typicalEquipment) {
 		caller.requireScheduler();
+		SubjectEntity existing = id == null ? null : subjects.lockById(id)
+				.orElseThrow(() -> new NotFoundException("Subject not found."));
+		if (existing != null && existing.getDepartment() != null && !caller.mayEdit(existing.getDepartment())) {
+			throw new AccessDeniedException("You are not authorized to edit subjects in the department '"
+					+ existing.getDepartment() + "'.");
+		}
 		String code = Check.text(courseCode, "Course code", 30);
 		String name = Check.text(title, "Title", 200);
 		Check.atLeastOne(creditHours, "Credit hours");
 		Check.required(defaultRoomType, "Default room type");
 		Set<String> items = Check.items(typicalEquipment, "Equipment entry", 100);
 		subjects.findAllByOrderByCourseCodeAsc().stream()
+				.filter(subject -> !subject.getId().equals(id))
 				.filter(subject -> Keys.of(subject.getCourseCode()).equals(Keys.of(code)))
 				.findFirst()
 				.ifPresent(subject -> {
 					throw new BusinessRuleException("Duplicate subject code: '" + code + "' matches '"
 							+ subject.getCourseCode() + "', which is already in the catalog.");
 				});
-		SubjectEntity saved = subjects.save(SubjectEntity.create(code, name, creditHours, defaultRoomType,
-				resolveDepartment(department), items));
-		return Views.subject(saved, false); // a new subject is "Not yet scheduled" (FR3.1)
+		String targetDepartment = resolveDepartment(department, existing);
+		if (existing == null) {
+			SubjectEntity saved = subjects.save(SubjectEntity.create(code, name, creditHours, defaultRoomType,
+					targetDepartment, items));
+			return Views.subject(saved, false);
+		}
+		existing.updateDetails(code, name, creditHours, defaultRoomType, targetDepartment, items);
+		return Views.subject(existing, subjects.scheduledSubjectIds().contains(id));
 	}
 
 	/**
 	 * The User's Guide says a subject needs only a code, title, credit hours and room type, so department is optional.
-	 * Left blank: a Scheduler with exactly one authorized department gets it filled in; otherwise it stays empty
-	 * and can be completed later. Given: the Scheduler must be authorized for it (TR3.4).
+	 * New subjects default to the scheduler's sole department when there is one. An edit may leave it blank.
+	 * The scheduler must manage any department they specify (TR3.4).
 	 */
-	private String resolveDepartment(String department) {
+	private String resolveDepartment(String department, SubjectEntity existing) {
 		String d = Check.optional(department, "Department", 100);
 		if (d == null) {
+			if (existing != null) {
+				return null;
+			}
 			Set<String> mine = caller.departments();
 			return mine.size() == 1 ? mine.iterator().next() : null;
 		}
 		String canonical = caller.canonicalDepartment(d);
 		if (!caller.mayEdit(canonical)) {
-			throw new AccessDeniedException("You are not authorized to add subjects to the department '" + d + "'.");
+			throw new AccessDeniedException("You are not authorized to manage subjects in the department '" + d + "'.");
 		}
 		return canonical;
 	}
@@ -106,20 +131,37 @@ public class CatalogServiceImpl implements CatalogService {
 	@Override
 	public RoomView addRoom(String name, String building, int capacity, RoomType roomType,
 			List<String> fixedEquipment) {
+		return saveRoom(null, name, building, capacity, roomType, fixedEquipment);
+	}
+
+	@Override
+	public RoomView updateRoom(String id, String name, String building, int capacity, RoomType roomType,
+			List<String> fixedEquipment) {
+		return saveRoom(id, name, building, capacity, roomType, fixedEquipment);
+	}
+
+	private RoomView saveRoom(String id, String name, String building, int capacity, RoomType roomType,
+			List<String> fixedEquipment) {
 		caller.requireScheduler();
+		RoomEntity existing = id == null ? null : lockedRoom(id);
 		String n = Check.text(name, "Room name", 100);
 		String b = Check.text(building, "Building", 100);
 		Check.atLeastOne(capacity, "Capacity");
 		Check.required(roomType, "Room type");
 		Set<String> items = Check.items(fixedEquipment, "Equipment entry", 100);
 		rooms.findAllByOrderByNameAsc().stream()
+				.filter(room -> !room.getId().equals(id))
 				.filter(room -> Keys.of(room.getName()).equals(Keys.of(n)))
 				.findFirst()
 				.ifPresent(room -> {
 					throw new BusinessRuleException("Duplicate room name: '" + n + "' matches the existing room '"
 							+ room.getName() + "'.");
 				});
-		return Views.room(rooms.save(RoomEntity.create(n, b, capacity, roomType, new LinkedHashSet<>(items))));
+		if (existing == null) {
+			return Views.room(rooms.save(RoomEntity.create(n, b, capacity, roomType, items)));
+		}
+		existing.updateDetails(n, b, capacity, roomType, items);
+		return Views.room(existing);
 	}
 
 	@Override
@@ -129,6 +171,10 @@ public class CatalogServiceImpl implements CatalogService {
 		RoomEntity room = rooms.findById(roomId).orElseThrow(() -> new NotFoundException("Room not found."));
 		room.setStatus(status); // history is kept: nothing is deleted (FR2.5)
 		return Views.room(room);
+	}
+
+	private RoomEntity lockedRoom(String id) {
+		return rooms.lockById(id).orElseThrow(() -> new NotFoundException("Room not found."));
 	}
 
 	// ---------------- equipment ----------------
@@ -142,15 +188,29 @@ public class CatalogServiceImpl implements CatalogService {
 
 	@Override
 	public EquipmentView addEquipment(String name, String itemType, int unitCount, String homeLocation) {
+		return saveEquipment(null, name, itemType, unitCount, homeLocation);
+	}
+
+	@Override
+	public EquipmentView updateEquipment(String id, String name, String itemType, int unitCount, String homeLocation) {
+		return saveEquipment(id, name, itemType, unitCount, homeLocation);
+	}
+
+	private EquipmentView saveEquipment(String id, String name, String itemType, int unitCount, String homeLocation) {
 		caller.requireScheduler();
+		EquipmentEntity existing = id == null ? null : lockedEquipment(id);
 		String n = Check.text(name, "Item name", 100);
 		String type = Check.text(itemType, "Item type", 100);
 		Check.atLeastOne(unitCount, "Unit count");
 		String home = Check.optional(homeLocation, "Home location", 200);
-		if (equipment.existsByNameIgnoreCase(n)) {
+		if ((existing == null || !existing.getName().equalsIgnoreCase(n)) && equipment.existsByNameIgnoreCase(n)) {
 			throw new BusinessRuleException("Duplicate item name: '" + n + "' already exists.");
 		}
-		return Views.equipment(equipment.save(EquipmentEntity.create(n, type, unitCount, home)), null);
+		if (existing == null) {
+			return Views.equipment(equipment.save(EquipmentEntity.create(n, type, unitCount, home)), null);
+		}
+		existing.updateDetails(n, type, unitCount, home);
+		return Views.equipment(existing, null);
 	}
 
 	@Override
@@ -161,5 +221,9 @@ public class CatalogServiceImpl implements CatalogService {
 				.orElseThrow(() -> new NotFoundException("Equipment item not found."));
 		item.setStatus(status);
 		return Views.equipment(item, null);
+	}
+
+	private EquipmentEntity lockedEquipment(String id) {
+		return equipment.lockById(id).orElseThrow(() -> new NotFoundException("Equipment item not found."));
 	}
 }

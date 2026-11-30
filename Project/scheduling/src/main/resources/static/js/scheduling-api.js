@@ -52,11 +52,14 @@ export class SchedulingApi {
   // --- catalog -------------------------------------------------------------
   subjects() { return this.http.getJson('/api/subjects'); }
   addSubject(subject) { return this.http.post('/api/subjects', subject); }
+  updateSubject(subjectId, subject) { return this.http.post(`/api/subjects?id=${id(subjectId)}`, subject); }
   rooms() { return this.http.getJson('/api/rooms'); }
   addRoom(room) { return this.http.post('/api/rooms', room); }
+  updateRoom(roomId, room) { return this.http.post(`/api/rooms?id=${id(roomId)}`, room); }
   setRoomStatus(roomId, status) { return this.http.patch(`/api/rooms/${id(roomId)}/status`, { status }); }
   equipment() { return this.http.getJson('/api/equipment'); }
   addEquipment(item) { return this.http.post('/api/equipment', item); }
+  updateEquipment(itemId, item) { return this.http.post(`/api/equipment?id=${id(itemId)}`, item); }
   setEquipmentStatus(itemId, status) { return this.http.patch(`/api/equipment/${id(itemId)}/status`, { status }); }
   instructors() { return this.http.getJson('/api/instructors'); }
 

@@ -1,8 +1,9 @@
 // Signing in and out: the test-account sign-in (local, dev and test profiles) and the OpenID Connect
 // authorization-code flow with PKCE against the Core Platform.
-import { ApiError, send } from './http.js';
+import { ApiError, getJson, send } from './http.js';
 import {
-  beginSignInFlow, idToken, promptForAccountNext, rememberSignIn, signOut, takePromptForAccount, takeSignInFlow,
+  accessToken, beginSignInFlow, idToken, promptForAccountNext, rememberCoreSignIn, rememberSignIn, signOut,
+  takePromptForAccount, takeSignInFlow,
 } from './session.js';
 
 /**
@@ -68,7 +69,22 @@ export async function signIn(userId) {
  * Platform's session is still open, so the next sign-in asks it to prompt for an account anyway (prompt=login).
  * Without an ID token, logout names the client instead (OpenID Connect RP-initiated logout allows either).
  */
-export function signOutOfCorePlatform(config) {
+export async function signOutOfCorePlatform(config) {
+  if (config?.mode === 'core') {
+    const token = accessToken();
+    if (token) {
+      const response = await send('/auth/core-logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok && response.status !== 401) {
+        throw new ApiError(response.status, 'Could not sign out of Core Platform. Try again.');
+      }
+    }
+    signOut();
+    location.assign(`${config.portalUrl}/login`);
+    return true;
+  }
   const hint = idToken();
   signOut();
   if (!config || config.mode !== 'oidc') return false;
@@ -88,7 +104,11 @@ export function signOutOfCorePlatform(config) {
  * Starts the OIDC authorization-code flow with PKCE. This navigates the browser away, so the
  * returned Promise does not resolve in this page: the flow completes on /signin-callback.html.
  */
-export async function startOidcSignIn(config) {
+export async function startPortalSignIn(config) {
+  if (config?.mode === 'core') {
+    location.assign(`${config.portalUrl}/launch/scheduling`);
+    return;
+  }
   if (!config || config.mode !== 'oidc') {
     throw new ApiError(0, 'Sign-in is not configured. Contact your administrator.');
   }
@@ -109,6 +129,35 @@ export async function startOidcSignIn(config) {
     url.searchParams.set('prompt', 'login'); // after "Switch account": don't reuse the Core Platform's session
   }
   location.assign(url.toString());
+}
+
+/** Exchanges a Core launch ticket with Scheduling, which keeps the module key on the server. */
+export async function completeCoreSignIn(ticket) {
+  if (!ticket || (await getAuthConfig()).mode !== 'core') {
+    throw new ApiError(400, 'This sign-in link is missing a valid Scheduling ticket.');
+  }
+  const response = await send('/auth/core-exchange', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ticket }),
+  });
+  if (!response.ok) {
+    const problem = await response.json().catch(() => null);
+    throw new ApiError(response.status, problem?.detail || 'Core Platform could not complete sign-in. Please try again.');
+  }
+  const data = await response.json();
+  if (!data.access_token) {
+    throw new ApiError(502, 'Core Platform did not return a sign-in token. Please try again.');
+  }
+  rememberCoreSignIn(data.access_token);
+  try {
+    await getJson('/api/me');
+  } catch (error) {
+    // The app can offer global sign-out when the session is valid but has no Scheduling role.
+    if (error.status === 403) return;
+    signOut();
+    throw error;
+  }
 }
 
 /**

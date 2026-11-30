@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
@@ -22,6 +23,7 @@ import service.NotFoundException;
  */
 @RestController
 @Profile({ "local", "dev", "test", "shared" })
+@ConditionalOnProperty(name = "scheduling.auth.mode", havingValue = "dev")
 public class DevTokenController {
 
 	private static final Duration LIFETIME = Duration.ofHours(8);

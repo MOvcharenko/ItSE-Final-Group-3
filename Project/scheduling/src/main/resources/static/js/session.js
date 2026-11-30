@@ -2,6 +2,7 @@
 // different account. Only this module knows the storage keys.
 
 const TOKEN_KEY = 'scheduling.token';
+const CORE_TOKEN_KEY = 'scheduling.coreSignIn';
 const TERM_KEY = 'scheduling.termId';
 const OPEN_SECTION_KEY = 'scheduling.openSection';
 const OIDC_STATE_KEY = 'scheduling.oidc.state';
@@ -16,7 +17,18 @@ export function accessToken() {
 /** idToken is kept only to end the Core Platform session on "Switch account". */
 export function rememberSignIn(token, idToken) {
   sessionStorage.setItem(TOKEN_KEY, token);
+  sessionStorage.removeItem(CORE_TOKEN_KEY);
   if (idToken) sessionStorage.setItem(ID_TOKEN_KEY, idToken);
+}
+
+export function rememberCoreSignIn(token) {
+  signOut();
+  rememberSignIn(token);
+  sessionStorage.setItem(CORE_TOKEN_KEY, 'true');
+}
+
+export function hasCoreSignIn() {
+  return Boolean(accessToken()) && sessionStorage.getItem(CORE_TOKEN_KEY) === 'true';
 }
 
 export function idToken() {
@@ -44,7 +56,7 @@ export function currentUser() {
 
 /** Forgets the account and what it was looking at, and any sign-in still in progress. */
 export function signOut() {
-  [TOKEN_KEY, TERM_KEY, OPEN_SECTION_KEY, OIDC_STATE_KEY, OIDC_VERIFIER_KEY, ID_TOKEN_KEY]
+  [TOKEN_KEY, CORE_TOKEN_KEY, TERM_KEY, OPEN_SECTION_KEY, OIDC_STATE_KEY, OIDC_VERIFIER_KEY, ID_TOKEN_KEY]
     .forEach((key) => sessionStorage.removeItem(key));
 }
 
