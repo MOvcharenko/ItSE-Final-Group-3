@@ -22,7 +22,7 @@ function savedTab() {
 }
 
 /**
- * Subjects, rooms and equipment for Schedulers: see them, add to them, and change a room's or item's status. One list
+ * Subjects, rooms and equipment for Schedulers: add and edit entries, and change a room's or item's status. One list
  * at a time, in tabs: a faculty has hundreds of subjects, which would otherwise push the rooms out of reach.
  */
 export function catalogScreen(user, setTopbar) {
@@ -130,10 +130,14 @@ export function catalogScreen(user, setTopbar) {
     return control;
   }
 
-  /** Runs one "add" request and redraws the lists behind the form. */
-  async function add(request) {
+  /** Saves an entry and redraws the lists behind the form. */
+  async function save(request) {
     await request;
     await load();
+  }
+
+  function editButton(name, open) {
+    return el('button', { class: 'btn small', type: 'button', 'aria-label': `Edit ${name}`, onclick: open }, 'Edit');
   }
 
   function subjectsPanel(subjects) {
@@ -141,7 +145,7 @@ export function catalogScreen(user, setTopbar) {
       title: 'Subjects',
       noun: 'subject',
       addLabel: 'Add subject',
-      onAdd: addSubject,
+      onAdd: () => subjectForm(),
       columns: [
         { label: 'Code', cell: (subject) => subject.courseCode },
         { label: 'Title', cell: (subject) => subject.title },
@@ -151,6 +155,7 @@ export function catalogScreen(user, setTopbar) {
         { label: 'Equipment needed', cell: (subject) => list(subject.typicalEquipment) },
         { label: 'Status', cell: (subject) => el('span', { class: subject.scheduled ? 'tag ok' : 'tag draft' },
           subject.scheduled ? 'Scheduled' : 'Not yet scheduled') },
+        { label: 'Actions', cell: (subject) => editButton(subject.courseCode, () => subjectForm(subject)) },
       ],
       rows: subjects,
       emptyText: 'No subjects yet. Add the courses you want to schedule, or import a subject list.',
@@ -160,26 +165,26 @@ export function catalogScreen(user, setTopbar) {
     });
   }
 
-  function addSubject() {
+  function subjectForm(subject) {
     openForm({
-      title: 'Add subject',
-      submitLabel: 'Add subject',
+      title: subject ? `Edit ${subject.courseCode}` : 'Add subject',
+      submitLabel: subject ? 'Save changes' : 'Add subject',
       body: [
-        field('Course code', input('courseCode', { required: true, maxlength: 30, placeholder: 'MATH 210' })),
-        field('Title', input('title', { required: true, maxlength: 200, placeholder: 'Linear Algebra' })),
-        field('Credit hours', input('creditHours', { type: 'number', required: true, min: 1, value: 3 })),
-        field('Default room type', select('defaultRoomType', ROOM_TYPES, 'LECTURE_HALL')),
-        field('Department (optional)', input('department', { maxlength: 100, placeholder: 'MATH' }), 'It must be a department your account manages.'),
-        field('Equipment needed (optional)', input('typicalEquipment', { placeholder: 'Projector, Whiteboard' }), 'Separate items with commas.'),
+        field('Course code', input('courseCode', { required: true, maxlength: 30, placeholder: 'MATH 210', value: subject?.courseCode })),
+        field('Title', input('title', { required: true, maxlength: 200, placeholder: 'Linear Algebra', value: subject?.title })),
+        field('Credit hours', input('creditHours', { type: 'number', required: true, min: 1, value: subject?.creditHours ?? 3 })),
+        field('Default room type', select('defaultRoomType', ROOM_TYPES, subject?.defaultRoomType ?? 'LECTURE_HALL')),
+        field('Department (optional)', input('department', { maxlength: 100, placeholder: 'MATH', value: subject?.department }), 'It must be a department your account manages.'),
+        field('Equipment needed (optional)', input('typicalEquipment', { placeholder: 'Projector, Whiteboard', value: subject?.typicalEquipment?.join(', ') }), 'Separate items with commas.'),
       ],
-      onSubmit: (form) => add(api.addSubject({
-        courseCode: form.get('courseCode'),
-        title: form.get('title'),
-        creditHours: Number(form.get('creditHours')),
-        defaultRoomType: form.get('defaultRoomType'),
-        department: form.get('department') || null,
-        typicalEquipment: splitList(form.get('typicalEquipment')),
-      })),
+      onSubmit: (form) => {
+        const details = {
+          courseCode: form.get('courseCode'), title: form.get('title'), creditHours: Number(form.get('creditHours')),
+          defaultRoomType: form.get('defaultRoomType'), department: form.get('department') || null,
+          typicalEquipment: splitList(form.get('typicalEquipment')),
+        };
+        return save(subject ? api.updateSubject(subject.id, details) : api.addSubject(details));
+      },
     });
   }
 
@@ -188,7 +193,7 @@ export function catalogScreen(user, setTopbar) {
       title: 'Rooms',
       noun: 'room',
       addLabel: 'Add room',
-      onAdd: addRoom,
+      onAdd: () => roomForm(),
       columns: [
         { label: 'Room', cell: (room) => room.name },
         { label: 'Building', cell: (room) => room.building },
@@ -196,6 +201,7 @@ export function catalogScreen(user, setTopbar) {
         { label: 'Type', cell: (room) => roomTypeLabel(room.roomType) },
         { label: 'Equipment', cell: (room) => list(room.fixedEquipment) },
         { label: 'Status', cell: (room) => statusControl(room, (status) => api.setRoomStatus(room.id, status)) },
+        { label: 'Actions', cell: (room) => editButton(room.name, () => roomForm(room)) },
       ],
       rows: rooms,
       emptyText: 'No rooms yet. Add the rooms that classes can use, or import a room list.',
@@ -205,24 +211,24 @@ export function catalogScreen(user, setTopbar) {
     });
   }
 
-  function addRoom() {
+  function roomForm(room) {
     openForm({
-      title: 'Add room',
-      submitLabel: 'Add room',
+      title: room ? `Edit ${room.name}` : 'Add room',
+      submitLabel: room ? 'Save changes' : 'Add room',
       body: [
-        field('Room name', input('name', { required: true, maxlength: 100, placeholder: 'Founders 110' })),
-        field('Building', input('building', { required: true, maxlength: 100, placeholder: 'Founders Hall' })),
-        field('Capacity', input('capacity', { type: 'number', required: true, min: 1 })),
-        field('Room type', select('roomType', ROOM_TYPES, 'LECTURE_HALL')),
-        field('Fixed equipment (optional)', input('fixedEquipment', { placeholder: 'Projector, Whiteboard' }), 'Separate items with commas.'),
+        field('Room name', input('name', { required: true, maxlength: 100, placeholder: 'Founders 110', value: room?.name })),
+        field('Building', input('building', { required: true, maxlength: 100, placeholder: 'Founders Hall', value: room?.building })),
+        field('Capacity', input('capacity', { type: 'number', required: true, min: 1, value: room?.capacity })),
+        field('Room type', select('roomType', ROOM_TYPES, room?.roomType ?? 'LECTURE_HALL')),
+        field('Fixed equipment (optional)', input('fixedEquipment', { placeholder: 'Projector, Whiteboard', value: room?.fixedEquipment?.join(', ') }), 'Separate items with commas.'),
       ],
-      onSubmit: (form) => add(api.addRoom({
-        name: form.get('name'),
-        building: form.get('building'),
-        capacity: Number(form.get('capacity')),
-        roomType: form.get('roomType'),
-        fixedEquipment: splitList(form.get('fixedEquipment')),
-      })),
+      onSubmit: (form) => {
+        const details = {
+          name: form.get('name'), building: form.get('building'), capacity: Number(form.get('capacity')),
+          roomType: form.get('roomType'), fixedEquipment: splitList(form.get('fixedEquipment')),
+        };
+        return save(room ? api.updateRoom(room.id, details) : api.addRoom(details));
+      },
     });
   }
 
@@ -231,13 +237,14 @@ export function catalogScreen(user, setTopbar) {
       title: 'Equipment',
       noun: 'item',
       addLabel: 'Add equipment',
-      onAdd: addEquipment,
+      onAdd: () => equipmentForm(),
       columns: [
         { label: 'Item', cell: (item) => item.name },
         { label: 'Type', cell: (item) => item.itemType },
         { label: 'Units', cell: (item) => String(item.unitCount) },
         { label: 'Home location', cell: (item) => item.homeLocation ?? '—' },
         { label: 'Status', cell: (item) => statusControl(item, (status) => api.setEquipmentStatus(item.id, status)) },
+        { label: 'Actions', cell: (item) => editButton(item.name, () => equipmentForm(item)) },
       ],
       rows: equipment,
       emptyText: 'No equipment yet. Add portable items that sections can reserve.',
@@ -247,22 +254,23 @@ export function catalogScreen(user, setTopbar) {
     });
   }
 
-  function addEquipment() {
+  function equipmentForm(item) {
     openForm({
-      title: 'Add equipment',
-      submitLabel: 'Add equipment',
+      title: item ? `Edit ${item.name}` : 'Add equipment',
+      submitLabel: item ? 'Save changes' : 'Add equipment',
       body: [
-        field('Item name', input('name', { required: true, maxlength: 100, placeholder: 'Portable mic kit' })),
-        field('Item type', input('itemType', { required: true, maxlength: 100, placeholder: 'Audio' })),
-        field('Units', input('unitCount', { type: 'number', required: true, min: 1, value: 1 })),
-        field('Home location (optional)', input('homeLocation', { maxlength: 200, placeholder: 'AV Storage, Hale Hall' })),
+        field('Item name', input('name', { required: true, maxlength: 100, placeholder: 'Portable mic kit', value: item?.name })),
+        field('Item type', input('itemType', { required: true, maxlength: 100, placeholder: 'Audio', value: item?.itemType })),
+        field('Units', input('unitCount', { type: 'number', required: true, min: 1, value: item?.unitCount ?? 1 })),
+        field('Home location (optional)', input('homeLocation', { maxlength: 200, placeholder: 'AV Storage, Hale Hall', value: item?.homeLocation })),
       ],
-      onSubmit: (form) => add(api.addEquipment({
-        name: form.get('name'),
-        itemType: form.get('itemType'),
-        unitCount: Number(form.get('unitCount')),
-        homeLocation: form.get('homeLocation') || null,
-      })),
+      onSubmit: (form) => {
+        const details = {
+          name: form.get('name'), itemType: form.get('itemType'), unitCount: Number(form.get('unitCount')),
+          homeLocation: form.get('homeLocation') || null,
+        };
+        return save(item ? api.updateEquipment(item.id, details) : api.addEquipment(details));
+      },
     });
   }
 

@@ -2,6 +2,8 @@ package persistence;
 
 import java.util.UUID;
 
+import org.hibernate.annotations.DynamicUpdate;
+
 import domain.ResourceStatus;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -11,6 +13,7 @@ import jakarta.persistence.Table;
 
 /** Portable equipment catalog entry (TR2.5, table equipment): a named item with a number of identical units. */
 @Entity
+@DynamicUpdate
 @Table(name = "equipment")
 public class EquipmentEntity extends AssignedIdEntity {
 
@@ -35,6 +38,10 @@ public class EquipmentEntity extends AssignedIdEntity {
 
 	public EquipmentEntity(String id, String name, String itemType, int unitCount, String homeLocation) {
 		super(id);
+		updateDetails(name, itemType, unitCount, homeLocation);
+	}
+
+	public void updateDetails(String name, String itemType, int unitCount, String homeLocation) {
 		this.name = name;
 		this.itemType = itemType;
 		this.unitCount = unitCount;

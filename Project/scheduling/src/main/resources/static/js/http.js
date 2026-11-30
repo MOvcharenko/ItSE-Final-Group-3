@@ -25,12 +25,15 @@ export async function send(path, options) {
 }
 
 async function authorized(path, options = {}) {
-  const headers = { ...options.headers, Authorization: `Bearer ${accessToken()}` };
+  const token = accessToken();
+  const headers = { ...options.headers, Authorization: `Bearer ${token}` };
   const response = await send(path, { ...options, headers });
   if (response.ok) return response;
   if (response.status === 401) {
-    signOut();
-    onSessionEnded();
+    if (token && token === accessToken()) {
+      signOut();
+      onSessionEnded();
+    }
     throw new ApiError(401, 'Your session has ended. Please sign in again.');
   }
   throw new ApiError(response.status, await problemMessage(response));
@@ -45,9 +48,9 @@ async function problemMessage(response) {
   } catch {
     // no JSON body
   }
-  return response.status === 403
-    ? 'Your account does not have access to this.'
-    : 'Something went wrong. Please try again.';
+  if (response.status === 403) return 'Your account does not have access to this.';
+  if (response.status === 503) return 'The service is temporarily unavailable. Please try again.';
+  return 'Something went wrong. Please try again.';
 }
 
 export async function getJson(path) {

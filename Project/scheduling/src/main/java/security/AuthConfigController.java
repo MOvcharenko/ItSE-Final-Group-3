@@ -1,11 +1,14 @@
 package security;
 
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Stream;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
+
+import integration.CorePlatformClient;
 
 /**
  * Tells the browser which sign-in flow to use. This is not an /api endpoint and
@@ -37,13 +40,18 @@ public class AuthConfigController {
 	private String accountUri;
 
 	private final IssuerDiscovery discovery;
+	private final Optional<CorePlatformClient> core;
 
-	public AuthConfigController(IssuerDiscovery discovery) {
+	public AuthConfigController(IssuerDiscovery discovery, Optional<CorePlatformClient> core) {
 		this.discovery = discovery;
+		this.core = core;
 	}
 
 	@GetMapping("/auth/config")
 	public Map<String, Object> config() {
+		if (core.isPresent()) {
+			return Map.of("mode", "core", "portalUrl", core.get().portalUrl(), "accountUri", accountUri);
+		}
 		if ("dev".equals(mode)) {
 			return Map.of("mode", "dev", "accounts", Stream.of(DevAccount.values())
 					.map(account -> new TestAccount(account.id, account.displayName, account.role.name()))

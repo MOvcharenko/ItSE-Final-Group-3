@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,11 +22,11 @@ import security.ProfileSync;
 
 /**
  * The Core Platform's staff list (TR4.2), so an instructor or scheduler created there can be assigned to classes and
- * matched by schedule import before they have ever signed in here. This server reads it as its own client, with the
- * OAuth2 client-credentials grant; no person's token is involved.
+ * matched by schedule import before they have ever signed in here. This server reads it as its own client, using a
+ * Core module key or the existing OIDC client-credentials flow.
  *
- * <p>Off unless {@code scheduling.directory.uri} is set (profile {@code accounts}): elsewhere profiles come only from
- * sign-in. If the Core Platform does not answer, the profiles already stored are used and the cause is logged.
+ * <p>Core mode makes directory requests only when explicitly enabled. In OIDC mode it uses the configured directory
+ * URI. If the platform does not answer, the profiles already stored are used and the cause is logged.
  */
 @Component
 public class StaffDirectory {
@@ -41,22 +42,30 @@ public class StaffDirectory {
 	private final String tokenUri;
 	private final String clientId;
 	private final String clientSecret;
+	private final Optional<CorePlatformClient> core;
+	private final boolean coreEnabled;
 
 	private String token;
 	private Instant tokenExpires = Instant.MIN;
 
 	@Autowired
-	public StaffDirectory(ProfileSync profiles, Clock clock,
+	public StaffDirectory(ProfileSync profiles, Clock clock, Optional<CorePlatformClient> core,
+			@Value("${scheduling.directory.core-enabled:false}") boolean coreEnabled,
 			@Value("${scheduling.directory.uri:}") String staffUri,
 			@Value("${scheduling.directory.token-uri:}") String tokenUri,
 			@Value("${scheduling.directory.client-id:}") String clientId,
 			@Value("${scheduling.directory.client-secret:}") String clientSecret) {
-		this(profiles, RestClient.builder(), clock, staffUri, tokenUri, clientId, clientSecret);
+		this(profiles, RestClient.builder(), clock, staffUri, tokenUri, clientId, clientSecret, core, coreEnabled);
 	}
 
 	/** For tests, which bind a mock server to the builder. */
 	StaffDirectory(ProfileSync profiles, RestClient.Builder http, Clock clock, String staffUri, String tokenUri,
 			String clientId, String clientSecret) {
+		this(profiles, http, clock, staffUri, tokenUri, clientId, clientSecret, Optional.empty(), false);
+	}
+
+	private StaffDirectory(ProfileSync profiles, RestClient.Builder http, Clock clock, String staffUri, String tokenUri,
+			String clientId, String clientSecret, Optional<CorePlatformClient> core, boolean coreEnabled) {
 		this.profiles = profiles;
 		this.http = http.build();
 		this.clock = clock;
@@ -64,6 +73,8 @@ public class StaffDirectory {
 		this.tokenUri = tokenUri;
 		this.clientId = clientId;
 		this.clientSecret = clientSecret;
+		this.core = core;
+		this.coreEnabled = coreEnabled;
 	}
 
 	/**
@@ -71,17 +82,17 @@ public class StaffDirectory {
 	 * Core Platform never holds a database connection. Call it before listing or matching instructors.
 	 */
 	public void refreshProfiles() {
-		if (staffUri.isBlank()) {
+		if (core.isPresent() ? !coreEnabled : staffUri.isBlank()) {
 			return;
 		}
 		try {
-			List<ProfileSync.Staff> staff = http.get().uri(staffUri)
+			List<ProfileSync.Staff> staff = core.isPresent() ? core.get().staff() : http.get().uri(staffUri)
 					.headers(headers -> headers.setBearerAuth(token()))
 					.retrieve()
 					.body(new ParameterizedTypeReference<>() { });
 			profiles.sync(staff == null ? List.of() : staff);
 		} catch (RuntimeException e) {
-			log.warn("Staff list from {} unavailable; new accounts appear once they sign in", staffUri, e);
+			log.warn("Core Platform staff list unavailable; new accounts appear once they sign in", e);
 		}
 	}
 

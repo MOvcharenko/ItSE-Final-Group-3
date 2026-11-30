@@ -3,6 +3,7 @@ package api;
 import java.util.List;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -10,7 +11,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import api.dto.EquipmentRequest;
@@ -48,11 +49,15 @@ public class CatalogController {
 	}
 
 	@PostMapping("/subjects")
-	@ResponseStatus(HttpStatus.CREATED)
 	@PreAuthorize("hasRole('SCHEDULER')")
-	public SubjectView addSubject(@Valid @RequestBody SubjectRequest r) {
-		return catalog.addSubject(r.courseCode(), r.title(), r.creditHours(), r.defaultRoomType(),
-				r.department(), r.typicalEquipment());
+	public ResponseEntity<SubjectView> saveSubject(@RequestParam(name = "id", required = false) String id,
+			@Valid @RequestBody SubjectRequest r) {
+		if (id != null) {
+			return ResponseEntity.ok(catalog.updateSubject(id, r.courseCode(), r.title(), r.creditHours(),
+					r.defaultRoomType(), r.department(), r.typicalEquipment()));
+		}
+		return ResponseEntity.status(HttpStatus.CREATED).body(catalog.addSubject(r.courseCode(), r.title(),
+				r.creditHours(), r.defaultRoomType(), r.department(), r.typicalEquipment()));
 	}
 
 	// ---- Rooms ----
@@ -64,10 +69,15 @@ public class CatalogController {
 	}
 
 	@PostMapping("/rooms")
-	@ResponseStatus(HttpStatus.CREATED)
 	@PreAuthorize("hasRole('SCHEDULER')")
-	public RoomView addRoom(@Valid @RequestBody RoomRequest r) {
-		return catalog.addRoom(r.name(), r.building(), r.capacity(), r.roomType(), r.fixedEquipment());
+	public ResponseEntity<RoomView> saveRoom(@RequestParam(name = "id", required = false) String id,
+			@Valid @RequestBody RoomRequest r) {
+		if (id != null) {
+			return ResponseEntity.ok(catalog.updateRoom(id, r.name(), r.building(), r.capacity(), r.roomType(),
+					r.fixedEquipment()));
+		}
+		return ResponseEntity.status(HttpStatus.CREATED).body(catalog.addRoom(r.name(), r.building(),
+				r.capacity(), r.roomType(), r.fixedEquipment()));
 	}
 
 	@PatchMapping("/rooms/{id}/status")
@@ -85,10 +95,14 @@ public class CatalogController {
 	}
 
 	@PostMapping("/equipment")
-	@ResponseStatus(HttpStatus.CREATED)
 	@PreAuthorize("hasRole('SCHEDULER')")
-	public EquipmentView addEquipment(@Valid @RequestBody EquipmentRequest r) {
-		return catalog.addEquipment(r.name(), r.itemType(), r.unitCount(), r.homeLocation());
+	public ResponseEntity<EquipmentView> saveEquipment(@RequestParam(name = "id", required = false) String id,
+			@Valid @RequestBody EquipmentRequest r) {
+		if (id != null) {
+			return ResponseEntity.ok(catalog.updateEquipment(id, r.name(), r.itemType(), r.unitCount(), r.homeLocation()));
+		}
+		return ResponseEntity.status(HttpStatus.CREATED).body(catalog.addEquipment(r.name(), r.itemType(),
+				r.unitCount(), r.homeLocation()));
 	}
 
 	@PatchMapping("/equipment/{id}/status")

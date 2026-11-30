@@ -5,7 +5,11 @@ import java.util.Optional;
 import java.util.Set;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import jakarta.persistence.LockModeType;
 
 public interface SubjectRepository extends JpaRepository<SubjectEntity, String> {
 
@@ -14,6 +18,10 @@ public interface SubjectRepository extends JpaRepository<SubjectEntity, String> 
 	Optional<SubjectEntity> findByCourseCodeIgnoreCase(String courseCode);
 
 	boolean existsByCourseCodeIgnoreCase(String courseCode);
+
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select s from SubjectEntity s where s.id = :id")
+	Optional<SubjectEntity> lockById(@Param("id") String id);
 
 	/**
 	 * Ids of subjects that have at least one PLACED section in any term. Everything else is "Not yet scheduled"

@@ -1,14 +1,14 @@
-import { getAuthConfig, signIn, signOutOfCorePlatform, startOidcSignIn } from './auth.js';
+import { getAuthConfig, signIn, signOutOfCorePlatform, startPortalSignIn } from './auth.js';
 import { bookingsScreen } from './bookings.js';
 import { calendarScreen } from './calendar.js';
 import { catalogScreen } from './catalog.js';
 import { conflictsScreen } from './conflicts.js';
 import { banner, el, initials } from './dom.js';
-import { latestOnly, setSessionEndedHandler, Superseded } from './http.js';
+import { getJson, latestOnly, setSessionEndedHandler, Superseded } from './http.js';
 import { insightsScreen } from './insights.js';
 import { NOTICES_CHANGED, UNREAD_COUNTED } from './notices.js';
 import { api } from './scheduling-api.js';
-import { currentUser } from './session.js';
+import { accessToken, currentUser, hasCoreSignIn } from './session.js';
 import { appShell, landing, roleLabel } from './shell.js';
 import { teachingScreen } from './teaching.js';
 import { timetableScreen } from './timetable.js';
@@ -56,7 +56,7 @@ function showUnread(count) {
 
 /** A failed check keeps the last count, because the screen in use reports any real problem itself. */
 async function refreshUnread() {
-  if (!unreadBadge || !currentUser()) return;
+  if (!unreadBadge || !(hasCoreSignIn() || currentUser())) return;
   try {
     const notices = await fetchNotices();
     const count = notices.filter((notice) => !notice.read).length;
@@ -94,7 +94,7 @@ async function showSignIn(message, { switchAccount = false } = {}) {
     document.title = 'Signing in · Academic Scheduling';
     root.replaceChildren(landing('Opening sign-in…'));
     try {
-      await startOidcSignIn(config);
+      await startPortalSignIn(config);
       return;
     } catch (error) {
       messages.replaceChildren(banner(error.message));
@@ -103,7 +103,7 @@ async function showSignIn(message, { switchAccount = false } = {}) {
 
   const body = config.mode === 'dev'
     ? devAccountPicker(messages, config.accounts)
-    : oidcSignInButton(messages, config, switchAccount);
+    : portalSignInButton(messages, config, switchAccount);
   const note = config.mode === 'dev'
     ? 'These are test accounts for local development only. The dev profile signs in with /dev/token.'
     : 'Your role comes from your account.';
@@ -133,7 +133,7 @@ function devAccountPicker(messages, accounts) {
   return el('div', { class: 'accounts' }, cards);
 }
 
-function oidcSignInButton(messages, config, switchAccount) {
+function portalSignInButton(messages, config, switchAccount) {
   const button = el('button', {
     class: 'btn primary wide',
     type: 'button',
@@ -142,19 +142,36 @@ function oidcSignInButton(messages, config, switchAccount) {
       button.disabled = true;
       try {
         // Its logout page returns to the app, which then opens sign-in; without one, sign-in asks for an account.
-        if (switchAccount && signOutOfCorePlatform(config)) return;
-        await startOidcSignIn(config);
+        if (switchAccount && await signOutOfCorePlatform(config)) return;
+        await startPortalSignIn(config);
       } catch (error) {
         button.disabled = false;
         messages.replaceChildren(banner(error.message));
       }
     },
-  }, 'Sign in →');
+  }, switchAccount && config.mode === 'core' ? 'Switch account' : 'Sign in →');
   return el('div', { class: 'oidc-signin' }, button);
 }
 
 async function showApp() {
-  const user = currentUser();
+  let user;
+  if (hasCoreSignIn()) {
+    const token = accessToken();
+    try {
+      user = await getJson('/api/me');
+      if (token !== accessToken()) return;
+    } catch (error) {
+      if (token !== accessToken()) return;
+      if (error.status === 403) {
+        await showSignIn('This Core account does not have a Scheduling role.', { switchAccount: true });
+        return;
+      }
+      root.replaceChildren(landing(null, banner(error.message || 'Could not load your account.', 'Try again', showApp)));
+      return;
+    }
+  } else {
+    user = currentUser();
+  }
   if (!user) {
     await showSignIn();
     return;
@@ -177,6 +194,7 @@ async function showApp() {
   unreadBadge = el('span', { class: 'nav-badge', hidden: true });
   showUnread(unreadCount);
 
+  let signOutError;
   const shell = appShell({
     user,
     screens,
@@ -184,8 +202,20 @@ async function showApp() {
     badges: { calendar: unreadBadge },
     accountUri: config?.accountUri,
     // With a message, the sign-in page waits for a click instead of signing straight back in.
-    onSwitchAccount: () => {
-      if (!signOutOfCorePlatform(config)) showSignIn('You have signed out. Sign in to choose an account.');
+    onSwitchAccount: async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      signOutError?.remove();
+      try {
+        const authConfig = config ?? (hasCoreSignIn() ? await getAuthConfig() : null);
+        if (!await signOutOfCorePlatform(authConfig)) {
+          await showSignIn('You have signed out. Sign in to choose an account.');
+        }
+      } catch (error) {
+        signOutError = banner(error.message || 'Could not sign out. Try again.');
+        shell.content.prepend(signOutError);
+        button.disabled = false;
+      }
     },
   });
   document.title = `${screen.title(user.role)} · Academic Scheduling`;
@@ -194,7 +224,14 @@ async function showApp() {
   refreshUnread();
 }
 
-setSessionEndedHandler(() => showSignIn('Your session has ended. Please sign in again.'));
+setSessionEndedHandler(async () => {
+  const config = await getAuthConfig().catch(() => null);
+  if (config?.mode === 'core') {
+    await startPortalSignIn(config);
+    return;
+  }
+  await showSignIn('Your session has ended. Please sign in again.');
+});
 window.addEventListener('hashchange', showApp);
 document.addEventListener(UNREAD_COUNTED, (event) => {
   fetchNotices.drop();

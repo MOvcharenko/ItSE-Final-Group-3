@@ -66,6 +66,27 @@ You should see `"status":"UP"`.
 - **To use the web UI,** open `http://localhost:8080/` in a browser and sign in as Maya Brooks, the Scheduler. The app starts empty: add subjects and rooms under **Catalog**, then a term and its sections under **Timetable**, and publish the term so that the other accounts can see it.
 - **Tokens stop working when the app restarts,** so get a new one. In the dev profile the database is in memory too, so restarting also deletes all data.
 
+### Option: connect to Core Platform
+
+The `core` profile enables the ticket exchange, token introspection, and staff directory integration. Supply these variables to the Scheduling process.
+
+| Variable | Value |
+| --- | --- |
+| `SCHEDULING_CORE_API_URL` | Core backend URL reachable from the Scheduling server |
+| `SCHEDULING_CORE_PORTAL_URL` | Core portal URL reachable from the browser |
+| `SCHEDULING_MODULE_KEY` | Server-only key registered for Scheduling in Core |
+| `SCHEDULING_CORE_ACCOUNT_URL` | Optional browser URL for account management |
+| `SPRING_DATASOURCE_URL` | Scheduling database JDBC URL |
+| `SPRING_DATASOURCE_USERNAME` and `SPRING_DATASOURCE_PASSWORD` | Scheduling database credentials |
+
+From `Project/scheduling`, run `.\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=core"` on Windows or `./mvnw spring-boot:run -Dspring-boot.run.profiles=core` on macOS or Linux. Scheduling listens on port `8081` by default. Register `/signin-callback.html` on that browser origin as the Core module callback. The liveness endpoint is `GET /health`.
+
+Core tickets are currently unbound to the browser. Use the profile for local integration while the teams agree on browser binding and confirm the portal launch route. Register `http://localhost:8081/signin-callback.html` for local testing with the default port. Exclude callback query strings from any proxy or server access logs. Scheduling sends global logout through Core's backend, then opens the portal's `/login` page.
+
+Core's `Faculty` and `Student` roles map to instructor and student. A Core administrator or staff account needs `scheduling.manage` to become a scheduler. This permission is provisional. Scheduler edits also require a matching `department` from introspection. Use the same department text in the Scheduling catalog and Core. The Core staff directory is disabled by default while its endpoint is pending. Signed-in staff profiles use the Core user ID as their display name until Core supplies names.
+
+Use a separate Scheduling database for the integration demo until the teams agree which existing records and user IDs to carry over.
+
 ## Sign in
 
 These test accounts exist in the `local`, `dev` and `test` profiles:

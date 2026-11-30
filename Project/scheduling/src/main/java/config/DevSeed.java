@@ -2,6 +2,7 @@ package config;
 
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
@@ -20,6 +21,7 @@ import persistence.AppUserRepository;
  */
 @Component
 @Profile({ "local", "shared" })
+@ConditionalOnProperty(name = "scheduling.auth.mode", havingValue = "dev")
 class DevSeed implements ApplicationRunner {
 
 	private final AppUserRepository users;
